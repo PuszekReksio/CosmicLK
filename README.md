@@ -1,6 +1,15 @@
-## What is NovaLK?
+## What is CosmicLK?
 
-**NovaLK** is a custom MediaTek **Little Kernel (LK)** bootloader environment built around an anti-aliased 32-bit true-color graphics compositor, unified touch/haptics input stack, persistent flash settings, and a smartphone-style **NovaOS** launcher running directly in bootloader space.
+**CosmicLK** is a fork of **NovaLK** — a custom MediaTek **Little Kernel (LK)** bootloader environment built around an anti-aliased 32-bit true-color graphics compositor, unified touch/haptics input stack, persistent flash settings, and a smartphone-style **NovaOS** launcher running directly in bootloader space.
+
+> **Credits:** Huge thanks to the original developer of **NovaLK** for creating this awesome base project.
+
+### Roadmap & Current Work
+
+We are actively working on bringing many new features and improvements to **CosmicLK**:
+
+- [ ] Fix display framebuffer issues
+- [ ] Add more Fastboot commands
 
 ### Key Highlights
 
