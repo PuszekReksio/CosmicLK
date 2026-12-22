@@ -18,6 +18,6 @@
 | Category | Supported Configuration |
 |:---|:---|
 | **Device** | Motorola Moto E22 (`borag`) |
-| **SoC / PMIC** | MediaTek MT6765 |
+| **SoC / PMIC** | MediaTek MT6765 / MT6357 |
 | **LCM** | `placeholder` (720x1600) |
 | **Touchscreen** | placeholder |
