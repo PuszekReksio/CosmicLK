@@ -156,20 +156,20 @@ void log_store_init(void)
 	          (unsigned int)dram_curlog_header->sz_pl, (unsigned int)dram_curlog_header->off_pl, (unsigned int)dram_curlog_header->sz_lk, (unsigned int)dram_curlog_header->off_lk);
 
 	if (dram_curlog_header->sig != LOG_STORE_SIG || dram_curlog_header->buff_size != LOG_STORE_SIZE
-	        || dram_curlog_header->off_pl != sizeof(struct pl_lk_log)) {
+	        || dram_curlog_header->off_pl < sizeof(struct pl_lk_log)) {
 		log_store_status = BUFF_ERROR;
 		LOG_DEBUG("%s: BUFF_ERROR, sig 0x%x, buff_size 0x%x, off_pl 0x%x.\n", MOD,
 		          dram_curlog_header->sig, dram_curlog_header->buff_size, dram_curlog_header->off_pl);
 		return;
 	}
 
-	if (dram_curlog_header->sz_pl + sizeof(struct pl_lk_log) >= LOG_STORE_SIZE) {
+	if (dram_curlog_header->off_pl + dram_curlog_header->sz_pl >= LOG_STORE_SIZE) {
 		LOG_DEBUG("%s: buff full pl size 0x%x.\n", MOD, dram_curlog_header->sz_pl);
 		log_store_status = BUFF_FULL;
 		return;
 	}
 
-	dram_curlog_header->off_lk = sizeof(struct pl_lk_log) + dram_curlog_header->sz_pl;
+	dram_curlog_header->off_lk = dram_curlog_header->off_pl + dram_curlog_header->sz_pl;
 	dram_curlog_header->sz_lk = 0;
 	dram_curlog_header->lk_flag = LOG_DEFAULT;
 
@@ -208,7 +208,7 @@ void lk_log_store(char c)
 
 u32 current_buf_addr_get(void)
 {
-	return sram_dram_buff->buf_addr;
+	return (sram_dram_buff->buf_addr + dram_curlog_header->off_pl);
 }
 
 u32 current_lk_buf_addr_get(void)
@@ -426,7 +426,7 @@ void save_pllk_log(void)
 		return;
 	}
 
-	add = sram_dram_buff->buf_addr;
+	add = sram_dram_buff->buf_addr + dram_curlog_header->off_pl;
 	size = dram_curlog_header->sz_pl + dram_curlog_header->sz_lk;
 	if (add < DRAM_PHY_ADDR) {
 		LOG_DEBUG("%s: sram_dram_buff->buf_addr not correct.\n", MOD);

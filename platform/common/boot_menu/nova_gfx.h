@@ -105,7 +105,7 @@ void gfx_draw_text_right(int rx, int y, int scale, u32 fg, const char *s);
 void gfx_draw_text_clip(int x, int y, int max_w, int scale, u32 fg, const char *s);
 
 void gfx_draw_card(const struct nova_rect *r, int radius, int selected, int pressed);
-void gfx_draw_button(const struct nova_rect *r, const char *label, int scale,
+void gfx_draw_star_accent(int cx, int cy, int r, u32 color);void gfx_draw_button(const struct nova_rect *r, const char *label, int scale,
 		     int pressed, int accent, int disabled);
 void gfx_draw_pill(int x, int y, int w, int h, u32 bg, u32 fg, const char *label, int scale);
 void gfx_draw_progress(int x, int y, int w, int h, int pct, u32 track, u32 fill);

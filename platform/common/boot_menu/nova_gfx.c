@@ -15,7 +15,7 @@ extern kal_bool pmic_chrdet_status(void);
 
 static const struct nova_theme g_themes[NOVALK_THEME_COUNT] = {
 	{
-		"NOVA CYAN",
+		"NEBULA BLUE",
 		0x070C17, 0x0E1629, 0x0A1120,
 		0x131D32, 0x1A2844, 0x0E364D,
 		0x223352, 0x35507A,
@@ -24,7 +24,7 @@ static const struct nova_theme g_themes[NOVALK_THEME_COUNT] = {
 		0x3CE08A, 0xFFB84D, 0xFF5A6E
 	},
 	{
-		"EMERALD",
+		"AURORA GREEN",
 		0x06120F, 0x0C201A, 0x081612,
 		0x10251F, 0x18362D, 0x0F4232,
 		0x1F4439, 0x2F6655,
@@ -33,7 +33,7 @@ static const struct nova_theme g_themes[NOVALK_THEME_COUNT] = {
 		0x4DE89E, 0xFFC257, 0xFF5E72
 	},
 	{
-		"SOLAR AMBER",
+		"SOLAR FLARE",
 		0x130D08, 0x20150D, 0x17100A,
 		0x261B12, 0x342519, 0x452D14,
 		0x4A3422, 0x6E4D31,
@@ -42,7 +42,7 @@ static const struct nova_theme g_themes[NOVALK_THEME_COUNT] = {
 		0x4DE08A, 0xFFD166, 0xFF5A6E
 	},
 	{
-		"CRIMSON",
+		"CRIMSON NEBULA",
 		0x14080D, 0x210E17, 0x180A10,
 		0x28131E, 0x361B29, 0x4A182B,
 		0x4C2436, 0x70344F,
@@ -51,7 +51,7 @@ static const struct nova_theme g_themes[NOVALK_THEME_COUNT] = {
 		0x44E08C, 0xFFBD59, 0xFF4763
 	},
 	{
-		"HYPER VIOLET",
+		"QUANTUM VIOLET",
 		0x0B0817, 0x16102B, 0x0E0A1D,
 		0x1C1536, 0x261E47, 0x31205C,
 		0x352B5C, 0x52428A,
@@ -519,15 +519,29 @@ struct wp_palette {
 	u32 orb1;
 	u32 orb2;
 	u32 orb3;
+	u32 star;
+	u32 planet;
+	u32 planet_hi;
+	u32 ring;
 };
 
 static const struct wp_palette g_wallpapers[NOVALK_THEME_COUNT] = {
-	{ 0x09132E, 0x161E48, 0x0A1B33, 0x1E90FF, 0x8B5CF6, 0x06D6A0 },
-	{ 0x061D19, 0x0D332B, 0x071722, 0x10B981, 0x06B6D4, 0x84CC16 },
-	{ 0x1E1020, 0x351A2A, 0x141024, 0xF97316, 0xEC4899, 0xFACC15 },
-	{ 0x1D0A1A, 0x34112B, 0x120B1F, 0xF43F5E, 0xA855F7, 0xFB923C },
-	{ 0x0D0A28, 0x1E144D, 0x0B1536, 0x8B5CF6, 0x3B82F6, 0xEC4899 }
+	{ 0x060B22, 0x101A42, 0x070F2B, 0x2E8BFF, 0x8B5CF6, 0x22D3EE, 0xDCEBFF, 0x232A6B, 0x5B6BD8, 0x8FA8FF },
+	{ 0x041A17, 0x0B2F28, 0x05141F, 0x10B981, 0x06B6D4, 0x84CC16, 0xDCFFF2, 0x14443B, 0x3BB39A, 0x9AF5D0 },
+	{ 0x1B0D18, 0x321828, 0x120B1F, 0xF97316, 0xEC4899, 0xFACC15, 0xFFF1DC, 0x5A2418, 0xC96A3A, 0xFFD08A },
+	{ 0x1A0817, 0x30102A, 0x110A1E, 0xF43F5E, 0xA855F7, 0xFB923C, 0xFFE4EC, 0x4A1233, 0xB84672, 0xFF9AB8 },
+	{ 0x0B0824, 0x1B1248, 0x091333, 0x8B5CF6, 0x3B82F6, 0xEC4899, 0xEFE8FF, 0x2B1F6B, 0x7A62D8, 0xC4B2FF }
 };
+
+static u32 wp_hash(u32 x)
+{
+	x ^= x >> 16;
+	x *= 0x7feb352du;
+	x ^= x >> 15;
+	x *= 0x846ca68bu;
+	x ^= x >> 16;
+	return x;
+}
 
 static void draw_soft_orb(int cx, int cy, int rad, u32 col, int max_a)
 {
@@ -571,17 +585,169 @@ static void draw_soft_orb(int cx, int cy, int rad, u32 col, int max_a)
 	gfx_mark_dirty(y0, y1);
 }
 
+static void draw_star_field(const struct wp_palette *wp, int count)
+{
+	int i;
+	u32 seed = (u32)g_theme_id * 977u + 0x9E3779B9u;
+
+	if (g_bpp != 4u)
+		return;
+
+	for (i = 0; i < count; i++) {
+		u32 h = wp_hash(seed + (u32)i * 2654435761u);
+		u32 h2 = wp_hash(h ^ 0xA5A5A5A5u);
+		int x = (int)(h % (u32)g_w);
+		int y = (int)((h >> 12) % (u32)((g_h * 76) / 100));
+		int kind = (int)(h2 & 0x0Fu);
+		u8 a = (u8)(80 + ((h2 >> 4) & 0x9Fu));
+
+		if (kind == 0) {
+			/* bright twinkling four-point star */
+			gfx_fill_circle(x, y, 2, wp->star);
+			gfx_blend_pixel(x + 3, y, wp->star, 160);
+			gfx_blend_pixel(x - 3, y, wp->star, 160);
+			gfx_blend_pixel(x, y + 3, wp->star, 160);
+			gfx_blend_pixel(x, y - 3, wp->star, 160);
+		} else if (kind == 1) {
+			gfx_fill_circle(x, y, 1, wp->star);
+		} else {
+			gfx_blend_pixel(x, y, wp->star, a);
+		}
+	}
+}
+
+static void draw_ring_arc(int cx, int cy, int rx, int ry, u32 col, int front, u8 alpha)
+{
+	int x;
+	u32 rx2 = (u32)rx * (u32)rx;
+
+	if (g_bpp != 4u || rx <= 0 || ry <= 0)
+		return;
+
+	for (x = -rx; x <= rx; x++) {
+		u32 rem = rx2 - (u32)(x * x);
+		u32 ratio = (rem * 1024u) / rx2;
+		int y_out = (int)(((u32)ry * (u32)isqrt32(ratio * 1024u)) >> 10);
+		int y_in = (y_out * 88) / 100;
+		int y;
+
+		if (y_out <= 0)
+			continue;
+
+		if (front) {
+			for (y = y_in; y <= y_out; y++) {
+				u8 a = (y > y_in + (y_out - y_in) / 2) ? alpha
+								      : (u8)(alpha / 2);
+				gfx_blend_pixel(cx + x, cy + y, col, a);
+			}
+		} else {
+			for (y = -y_out; y <= -y_in; y++) {
+				u8 a = (y < -y_in - (y_out - y_in) / 2) ? alpha
+								       : (u8)(alpha / 2);
+				gfx_blend_pixel(cx + x, cy + y, col, a);
+			}
+		}
+	}
+}
+
+static void draw_ringed_planet(int cx, int cy, int r, u32 body, u32 body_hi, u32 ring)
+{
+	int rx = r * 21 / 10;
+	int ry = r * 11 / 20;
+	int y, x;
+
+	if (g_bpp != 4u || r <= 0)
+		return;
+
+	/* back half of the ring */
+	draw_ring_arc(cx, cy, rx, ry, ring, 0, 130);
+
+	/* planet disc with a soft lit terminator (opaque over the nebula) */
+	for (y = -r; y <= r; y++) {
+		int span = (int)isqrt32((u32)(r * r - y * y));
+		int den = span > 0 ? span * 2 : 1;
+
+		for (x = -span; x <= span; x++) {
+			int t = (x + span) * 255 / den;
+			u32 c = gfx_lerp_color(body_hi, body, t, 255);
+
+			gfx_put_pixel(cx + x, cy + y, c);
+		}
+	}
+
+	/* front half of the ring crossing over the lower disc */
+	draw_ring_arc(cx, cy, rx, ry, ring, 1, 185);
+}
+
+static void draw_comet(int x0, int y0, int x1, int y1, u32 col)
+{
+	int i, dx, dy;
+	const int n = 34;
+
+	if (g_bpp != 4u)
+		return;
+
+	for (i = 0; i < n; i++) {
+		int x = x0 + ((x1 - x0) * i) / (n - 1);
+		int y = y0 + ((y1 - y0) * i) / (n - 1);
+		int rad = (i >= n - 3) ? 3 : (i >= n - 10 ? 2 : 1);
+		u8 a = (u8)(24 + (i * 200) / (n - 1));
+
+		for (dy = -rad; dy <= rad; dy++) {
+			for (dx = -rad; dx <= rad; dx++) {
+				if (dx * dx + dy * dy <= rad * rad)
+					gfx_blend_pixel(x + dx, y + dy, col, a);
+			}
+		}
+	}
+}
+
 void gfx_draw_wallpaper(void)
 {
 	const struct wp_palette *wp = &g_wallpapers[g_theme_id];
 	int mid = (g_h * 45) / 100;
+	int px = (g_w * 82) / 100;
+	int py = (g_h * 20) / 100;
+	int pr = (g_w * 15) / 100;
+
+	if (pr < 48)
+		pr = 48;
 
 	gfx_fill_vgrad(0, 0, g_w, mid, wp->top, wp->mid);
 	gfx_fill_vgrad(0, mid, g_w, g_h - mid, wp->mid, wp->bot);
 
+	/* deep-space glow */
 	draw_soft_orb(g_w / 6, g_h / 5, 340, wp->orb1, 92);
 	draw_soft_orb((g_w * 5) / 6, (g_h * 44) / 100, 360, wp->orb2, 86);
 	draw_soft_orb(g_w / 4, (g_h * 82) / 100, 350, wp->orb3, 74);
+
+	/* starfield */
+	draw_star_field(wp, 180);
+
+	/* ringed planet and a crossing comet */
+	draw_ringed_planet(px, py, pr, wp->planet, wp->planet_hi, wp->ring);
+	draw_comet((g_w * 12) / 100, (g_h * 50) / 100,
+		   (g_w * 34) / 100, (g_h * 41) / 100, wp->star);
+}
+
+void gfx_draw_star_accent(int cx, int cy, int r, u32 color)
+{
+	int t;
+
+	if (r < 4)
+		return;
+
+	t = r / 6;
+	if (t < 2)
+		t = 2;
+
+	gfx_draw_line(cx - r, cy, cx + r, cy, t, color);
+	gfx_draw_line(cx, cy - r, cx, cy + r, t, color);
+	gfx_draw_line(cx - r / 3, cy - r / 3, cx + r / 3, cy + r / 3,
+		      t > 2 ? t - 1 : 2, color);
+	gfx_draw_line(cx - r / 3, cy + r / 3, cx + r / 3, cy - r / 3,
+		      t > 2 ? t - 1 : 2, color);
+	gfx_fill_circle(cx, cy, r / 3, 0xFFFFFF);
 }
 
 void gfx_draw_glass_panel(const struct nova_rect *r, int radius, u8 fill_alpha, int highlighted)
@@ -1438,13 +1604,17 @@ u32 nova_ram_total_mb(void)
 	if (!g_boot_arg)
 		return 0;
 
-	for (i = 0; i < g_boot_arg->dram_rank_num && i < 4; i++)
-		total += g_boot_arg->dram_rank_size[i];
+	/* orig_dram_info is what the rest of LK trusts for the DRAM layout */
+	for (i = 0; i < g_boot_arg->orig_dram_info.rank_num && i < 4; i++)
+		total += g_boot_arg->orig_dram_info.rank_info[i].size;
 
 	if (!total) {
-		for (i = 0; i < g_boot_arg->orig_dram_info.rank_num && i < 4; i++)
-			total += g_boot_arg->orig_dram_info.rank_info[i].size;
+		for (i = 0; i < g_boot_arg->dram_rank_num && i < 4; i++)
+			total += g_boot_arg->dram_rank_size[i];
 	}
+	dprintf(CRITICAL, "ram: %u MB (ranks %u, tag ranks %u, tag0 0x%llx)\n",
+		(u32)(total >> 20), g_boot_arg->orig_dram_info.rank_num,
+		g_boot_arg->dram_rank_num, g_boot_arg->dram_rank_size[0]);
 
 	return (u32)(total >> 20);
 }

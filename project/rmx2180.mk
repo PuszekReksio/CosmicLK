@@ -129,3 +129,8 @@ DEFINES += NOVALK_TOUCH_DIAG=1
 
 # key
 MT6765_USE_FCHR_ENB_KEY = yes
+
+# C21/RMX3201 (OPPO project 20701) specific fixups: DTBO index 1,
+# oplus_project/camera/keypad kernel DTB fixups, hardcoded bootargs,
+# androidboot.prjname=20701 and the OPPO SCP sensor descriptor.
+DEFINES += C21_OPLUS_FIXUPS

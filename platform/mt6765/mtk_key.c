@@ -68,21 +68,21 @@ void get_kpd_dts_info(void)
 		kpd_fdt_getprop_u32_array(get_lk_overlayed_dtb(), offset, "mediatek,kpd-hw-init-map", (char *)kpd_dts_data.kpd_hw_init_map, KPD_NUM_KEYS * 4);
 
 		/*
-		 * C21 / RMX3201 (20701) safety defaults.
-		 *
-		 * The stock DTBO entry 1 supplies these values.  If a wrong or
-		 * incomplete dtbo is flashed, the node still exists but every
-		 * property reads back 0.  In that case:
-		 *  - kpd_hw_rstkey == 0 would make mtk_detect_key(0) (the
-		 *    factory-key check in boot_mode_select) call
-		 *    pmic_detect_homekey(), so holding volume-up at power-on
-		 *    could enter FACTORY_BOOT;
-		 *  - kpd_hw_pwrkey == 0 would stop power-key detection.
-		 * Fill the known-good values instead of leaving zeros.
-		 * The factory key is deliberately left at 0.
+		 * Safety defaults when a wrong or incomplete dtbo is flashed:
+		 * the node still exists but every property reads back 0.
+		 * The C21 DTBO entry 1 exports pwrkey=8, rstkey=17,
+		 * recovery=1 and no factory key.  The Borag DTBO entry 0
+		 * exports pwrkey=8, rstkey=17, recovery=17, factory=1.
 		 */
 		{
 			int applied = 0;
+#ifdef C21_OPLUS_FIXUPS
+			u32 def_recovery = 1;
+			u32 def_factory = 0;
+#else
+			u32 def_recovery = 17;
+			u32 def_factory = 1;
+#endif
 
 			if (kpd_dts_data.kpd_hw_pwrkey == 0) {
 				kpd_dts_data.kpd_hw_pwrkey = 8;
@@ -93,24 +93,33 @@ void get_kpd_dts_info(void)
 				applied = 1;
 			}
 			if (kpd_dts_data.kpd_hw_recovery_key == 0) {
-				kpd_dts_data.kpd_hw_recovery_key = 1;
+				kpd_dts_data.kpd_hw_recovery_key = def_recovery;
+				applied = 1;
+			}
+			if (kpd_dts_data.kpd_hw_factory_key == 0 && def_factory != 0) {
+				kpd_dts_data.kpd_hw_factory_key = def_factory;
 				applied = 1;
 			}
 
 			if (applied)
-				dprintf(CRITICAL, "kpd: C21 fallback in use (pwrkey=%d rstkey=%d recovery=%d factory=%d)\n",
+				dprintf(CRITICAL, "kpd: fallback in use (pwrkey=%d rstkey=%d recovery=%d factory=%d)\n",
 					kpd_dts_data.kpd_hw_pwrkey, kpd_dts_data.kpd_hw_rstkey,
 					kpd_dts_data.kpd_hw_recovery_key, kpd_dts_data.kpd_hw_factory_key);
 		}
 
 		kpd_dts_init_done = 1;
 	} else {
-		/* keypad dts not found: use the C21 / RMX3201 stock values */
+		/* keypad dts not found: use stock values for this board */
 		dprintf(CRITICAL, "keypad dts not found, using default setting\n");
 		kpd_dts_data.kpd_hw_pwrkey = 8;
 		kpd_dts_data.kpd_hw_rstkey = 17;
+#ifdef C21_OPLUS_FIXUPS
 		kpd_dts_data.kpd_hw_recovery_key = 1;
 		kpd_dts_data.kpd_hw_factory_key = 0;
+#else
+		kpd_dts_data.kpd_hw_recovery_key = 17;
+		kpd_dts_data.kpd_hw_factory_key = 1;
+#endif
 	}
 #ifdef MT65XX_FACTORY_KEY
 	dprintf(CRITICAL, "MT65XX_FACTORY_KEY 0x%x\n",MT65XX_FACTORY_KEY);

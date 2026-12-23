@@ -129,14 +129,14 @@ void boot_mode_select(void)
 		Set_Clr_RTC_PDN1_bit13(false);
 		if (Check_RTC_Recovery_Mode()) {
 			/*
-			 * NovaLK: the RECOVERY button of the fastboot screen sets
+			 * CosmicLK: the RECOVERY button of the fastboot screen sets
 			 * the recovery and fastboot RTC bits together.  Android
 			 * never does that, so it is unambiguous.  Boot recovery
 			 * exactly as the boot menu entry does.
 			 */
 			Set_RTC_Recovery_Mode(false);
 			g_boot_mode = RECOVERY_BOOT;
-			dprintf(CRITICAL, "[NOVALK] reboot to recovery requested\n");
+			dprintf(CRITICAL, "[COSMIC] reboot to recovery requested\n");
 			return;
 		}
 		g_boot_mode = FASTBOOT;
@@ -171,7 +171,7 @@ void boot_mode_select(void)
 	if (mtk_detect_pmic_just_rst()) {
 		factory_forbidden=1;
 	}
-	/*Check RTC to know if system want to reboot to Recovery*/
+#ifdef C21_OPLUS_FIXUPS
 	/*
 	 * C21/RMX3201: the recovery image is signed with a different key,
 	 * so LK rejects it and panics on every automatic recovery attempt.
@@ -200,6 +200,51 @@ void boot_mode_select(void)
 	 * chance to run, so a real power-on always stops in the menu.
 	 */
 	(void)factory_forbidden;
+#else
+	/*
+	 * Standard MTK flow for targets without the C21 workarounds
+	 * (Motorola borag): honour RTC/WDT recovery requests, the BCB
+	 * command, and a key held during the 50 ms power-on window.
+	 * boot_mode_select() returns void, so set g_boot_mode and return.
+	 */
+#ifndef CFG_MTK_WDT_COMMON
+	if (Check_RTC_Recovery_Mode()) {
+#else
+	if (Check_RTC_Recovery_Mode() ||
+	    (mtk_wdt_restart_reason() == MTK_WDT_NONRST2_BOOT_RECOVERY)) {
+#endif
+		g_boot_mode = RECOVERY_BOOT;
+		return;
+	}
+	if (recovery_check_command_trigger()) {
+		return;
+	}
+	get_kpd_dts_info();
+	{
+		ulong begin = get_timer(0);
+
+		while (get_timer(begin) < 50) {
+#ifdef MTK_FASTBOOT_SUPPORT
+			if (mtk_detect_key(MT_CAMERA_KEY)) {
+				g_boot_mode = FASTBOOT;
+				return;
+			}
+#endif
+			if (!factory_forbidden) {
+				if (mtk_detect_key(MT65XX_FACTORY_KEY)) {
+					g_boot_mode = FACTORY_BOOT;
+					return;
+				}
+			}
+#ifdef MT65XX_RECOVERY_KEY
+			if (mtk_detect_key(MT65XX_RECOVERY_KEY)) {
+				g_boot_mode = RECOVERY_BOOT;
+				return;
+			}
+#endif
+		}
+	}
+#endif
 #else
 
 	/*We put conditions here to filer some cases that can not do key detection*/

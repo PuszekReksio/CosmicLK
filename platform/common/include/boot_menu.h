@@ -12,7 +12,24 @@
 #define __BOOT_MENU_H__
 
 #define NOVALK_CREDIT_PREFIX	"Developed by "
-#define NOVALK_CREDIT_NAME	"Melek Saidani"
+#define NOVALK_CREDIT_NAME	"Puszek/Elmendezz"
+
+/* CosmicLK user-facing brand strings (the internal nova_ and novalk_
+ * symbol names are kept for fork history compatibility). */
+#define COSMICLK_BRAND_A	"Cosmic"
+#define COSMICLK_BRAND_B	"LK"
+
+#ifdef TARGET_BORAG
+#define COSMICLK_DEVICE_SHORT	"MOTO E22"
+#define COSMICLK_DEVICE		"MOTOROLA MOTO E22"
+#define COSMICLK_DEVICE_ID	"MOTOROLA MOTO E22  -  XT2239"
+#define COSMICLK_DEVICE_FULL	"Motorola Moto E22 (borag)"
+#else
+#define COSMICLK_DEVICE_SHORT	"REALME C21"
+#define COSMICLK_DEVICE		"REALME C21  -  RMX3201"
+#define COSMICLK_DEVICE_ID	"REALME C21  -  RMX3201"
+#define COSMICLK_DEVICE_FULL	"Realme C21 (RMX3201)"
+#endif
 
 void boot_menu_select(void);
 

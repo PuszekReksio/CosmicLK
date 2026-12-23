@@ -1121,14 +1121,15 @@ void video_clear_image_by_color(const unsigned int data,
 }
 
 /* ======================================================================
- * NovaLK graphics primitives
+ * CosmicLK graphics primitives
  *
- * Absolute-pixel drawing used by the NovaLK boot menu.  These functions
+ * Absolute-pixel drawing used by the CosmicLK boot menu.  These functions
  * intentionally do not flush the panel (no mt_disp_update per call) so
  * a whole frame can be composed and then pushed once with video_refresh().
  *
- * They assume MTK_LCM_PHYSICAL_ROTATION == "0" (the Realme C21 panel:
- * hx83102d_hdp_dsi_vdo_truly_truly_zal3251, project/rmx2180.mk).
+ * They assume MTK_LCM_PHYSICAL_ROTATION == "0" (the 720x1600 portrait panels:
+ * hx83102d_hdp_dsi_vdo_truly_truly_zal3251 on project/rmx2180.mk and
+ * ontim_icnl9911c_hdplus_dsi_vdo_dj on project/borag.mk).
  * ====================================================================== */
 
 static int novalk_disp_primed;

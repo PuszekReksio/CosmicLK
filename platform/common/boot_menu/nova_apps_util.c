@@ -928,7 +928,7 @@ int nova_app_power(int touch_ok)
 		u32 bot;
 	};
 	static const struct pwr_item items[5] = {
-		{ "Boot to Android",  "Exit NovaOS and start OS",  ICON_SYSTEM,   0x22C55E, 0x059669 },
+		{ "Boot to Android",  "Exit CosmicOS and start OS", ICON_SYSTEM,  0x22C55E, 0x059669 },
 		{ "Fastboot Mode",    "Enter USB bootloader mode", ICON_FASTBOOT, 0x2563EB, 0x06B6D4 },
 		{ "Recovery Mode",    "Boot Android recovery",     ICON_RECOVERY, 0xF59E0B, 0xEA580C },
 		{ "Reboot Device",    "Restart system cleanly",    ICON_REBOOT,   0x8B5CF6, 0x6366F1 },

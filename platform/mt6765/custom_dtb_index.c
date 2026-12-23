@@ -62,13 +62,24 @@
 * to read the chip id, and the camera / sensor / SCP nodes were taken from
 * the wrong project as well.
 *
-* This LK targets the C21 only, so the entry index is pinned to 1.
+* The Realme C21 / RMX3201 build (C21_OPLUS_FIXUPS) pins the entry index
+* to 1.  The Motorola Moto E22 / borag build uses entry 0, the only entry
+* in its stock dtbo.img.
 *
 * NOTE: the string "C21/20701: PCB_ID high" is grepped by
 *       .github/workflows/build.yml after the build - keep it.
 ******************************************************************************/
 int customized_get_odm_mdtbo_index(void)
 {
+#ifdef C21_OPLUS_FIXUPS
 	dprintf(INFO, "C21/20701: PCB_ID high, dtb idx = 1\n");
 	return 1;
+#else
+	/*
+	 * Motorola Moto E22 (borag): dtbo.img contains a single table
+	 * entry with id = 0, so that entry is selected directly.
+	 */
+	dprintf(INFO, "borag: dtb idx = 0\n");
+	return 0;
+#endif
 }

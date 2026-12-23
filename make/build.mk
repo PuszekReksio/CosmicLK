@@ -17,9 +17,12 @@ $(OUTBIN): $(OUTELF)
 	$(MKIMAGE) $@ img_hdr_lk.cfg > $(BUILDDIR)/lk_header.bin
 	$(NOECHO)mv $(BUILDDIR)/lk_header.bin $@
 
+# Target specific LK main DTB (defaults to the Realme C21 one).
+LK_MAIN_DTB ?= $(LK_TOP_DIR)/main_dtb_header.bin
+
 $(OUTELF)-dtb.img: $(OUTBIN)
 	@echo adding dtb: $@
-	$(NOECHO)cat $< $(LK_TOP_DIR)/main_dtb_header.bin > $@
+	$(NOECHO)cat $< $(LK_MAIN_DTB) > $@
 
 $(OUTELF)-sign.img: $(OUTELF)-dtb.img
 	@mv $(OUTBIN) $(OUTELF)-bin.img

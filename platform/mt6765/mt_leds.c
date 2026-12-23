@@ -436,11 +436,12 @@ void leds_deinit(void)
 
 #ifdef NOVALK_BACKLIGHT_DBV_MAX
 /*
- * NovaLK: the RMX3201 panel (HX83102D, dev/lcm/hx83102d_hdp_*) takes a
+ * CosmicLK: the RMX3201 panel (HX83102D, dev/lcm/hx83102d_hdp_*) takes a
  * 12-bit DBV value in DCS 0x51 (0..4095).  The generic LED API only knows
  * 0..255, so LED_FULL becomes DBV 0x00FF - about 6% brightness, which is
- * the "screen is very dim" regression seen on hardware.  Program the panel
- * maximum through the customer backlight callback instead.
+ * the "screen is very dim" regression seen on hardware.  On the Moto E22
+ * ICNL9911C panel the same 0x51 command takes an 8-bit DBV (0..255).
+ * Program the panel maximum through the customer backlight callback instead.
  *
  * Returns 0 when the callback handled the request, -1 when the configured
  * backlight is not a customer (LCM/PWM) one and the generic path must be
@@ -494,7 +495,7 @@ void mt65xx_backlight_off(void)
 }
 
 /*
- * NovaLK: force the LCD backlight to the maximum level.
+ * CosmicLK: force the LCD backlight to the maximum level.
  *
  * mt65xx_leds_brightness_set() caches the last programmed level in
  * g_lastlevel[] and returns -1 without touching the hardware when the
@@ -530,8 +531,8 @@ void novalk_backlight_set_percent(int pct)
 	{
 		unsigned int dbv = ((unsigned int)pct * NOVALK_BACKLIGHT_DBV_MAX) / 100u;
 
-		if (dbv < 256u)
-			dbv = 256u;
+		if (dbv < NOVALK_BACKLIGHT_DBV_MAX / 16u)
+			dbv = NOVALK_BACKLIGHT_DBV_MAX / 16u;
 		if (novalk_backlight_set_dbv(dbv) == 0) {
 			g_lastlevel[MT65XX_LED_TYPE_LCD] = LED_FULL;
 			return;

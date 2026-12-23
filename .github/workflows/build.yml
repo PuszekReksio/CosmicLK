@@ -1,4 +1,4 @@
-name: Build LK Bootloader for Realme C21
+name: Build CosmicLK
 
 on:
   push:
@@ -9,6 +9,18 @@ on:
 jobs:
   lk-build:
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: borag
+            artifact: cosmiclk-borag-lk
+            check_file: build-borag/lk-bin.img
+            check_string: "borag: dtb idx = 0"
+          - project: rmx2180
+            artifact: cosmiclk-rmx2180-lk
+            check_file: build-rmx2180/lk-bin.img
+            check_string: "C21/20701: PCB_ID high"
 
     steps:
     - name: Checkout sources
@@ -24,7 +36,7 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y python2
-        sudo ln -s /usr/bin/python2 /usr/local/bin/python
+        sudo ln -sf /usr/bin/python2 /usr/local/bin/python
 
     - name: Cache GCC toolchain
       id: cache-gcc
@@ -40,37 +52,30 @@ jobs:
         cd ~/gcc-toolchain
         git checkout e9b2ab0932573a0ca90cad11ab75d9619f19c458
 
-    - name: Build LK
+    - name: Build LK (${{ matrix.project }})
       run: |
         export python=python2
         # The '|| true' allows the build to finish and upload artifacts even if the signing step fails
-        TOOLCHAIN_PREFIX=~/gcc-toolchain/bin/arm-linux-androideabi- make rmx2180 || true
+        TOOLCHAIN_PREFIX=~/gcc-toolchain/bin/arm-linux-androideabi- make ${{ matrix.project }} || true
 
-    - name: Verify C21 DTBO index patch
+    - name: Verify target patch
       run: |
-        # We check the binary for the specific project string to confirm the fix is applied
-        grep -a -q "C21/20701: PCB_ID high" build-rmx2180/lk-bin.img
-        echo "C21/20701 DTBO index patch is present in lk-bin.img"
-
-    - name: Create dtb.cfg
-      run: |
-        echo "NAME = lk_main_dtb" > lk_main_dtb.cfg
-        cat lk_main_dtb.cfg
+        test -f "${{ matrix.check_file }}"
+        grep -a -q "${{ matrix.check_string }}" "${{ matrix.check_file }}"
+        echo "Patch '${{ matrix.check_string }}' is present in ${{ matrix.check_file }}"
 
     - name: List build files
       run: |
-        echo "=== Build directory contents ==="
-        ls -lh build-rmx2180/
-        echo "================================"
+        ls -lh build-${{ matrix.project }}/
 
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
-        name: realme-c21-lk-complete
+        name: ${{ matrix.artifact }}
         path: |
-          build-rmx2180/lk.img
-          build-rmx2180/lk-bin.img
-          build-rmx2180/lk-no-mtk-header.bin
-          build-rmx2180/lk-verified.img
-          build-rmx2180/lk-sign.img
-          build-rmx2180/lk-dtb.img
+          build-${{ matrix.project }}/lk.img
+          build-${{ matrix.project }}/lk-bin.img
+          build-${{ matrix.project }}/lk-no-mtk-header.bin
+          build-${{ matrix.project }}/lk-verified.img
+          build-${{ matrix.project }}/lk-sign.img
+          build-${{ matrix.project }}/lk-dtb.img

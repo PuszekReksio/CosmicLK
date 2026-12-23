@@ -58,8 +58,8 @@ static void cmd_oem_novalk_info(const char *arg, void *data, unsigned sz)
 	(void)data;
 	(void)sz;
 
-	fastboot_info("NovaLK 2.0 - Realme C21 (RMX3201)");
-	fastboot_info("Author: Melek Saidani");
+	fastboot_info("CosmicLK 2.0 - Realme C21 (RMX3201)");
+	fastboot_info("Author: Puszek/Elmendezz");
 	snprintf(msg, sizeof(msg), "SoC: MT6765 HW=0x%04X SW=0x%04X",
 		 mt_get_chip_hw_ver(), mt_get_chip_sw_ver());
 	fastboot_info(msg);
@@ -142,6 +142,7 @@ static void cmd_oem_novalk_reboot_menu(const char *arg, void *data, unsigned sz)
 
 void fastboot_oem_register(void)
 {
+	fastboot_register("oem cosmic-info", cmd_oem_novalk_info, TRUE, FALSE);
 	fastboot_register("oem novalk-info", cmd_oem_novalk_info, TRUE, FALSE);
 	fastboot_register("oem battery", cmd_oem_novalk_battery, TRUE, FALSE);
 	fastboot_register("oem backlight", cmd_oem_novalk_backlight, TRUE, FALSE);

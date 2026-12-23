@@ -71,7 +71,7 @@ struct dock_item {
 };
 
 static const struct dock_item g_dock[4] = {
-	{ ICON_NOVAOS,   0x6366F1, 0xA855F7, "NovaOS" },
+	{ ICON_NOVAOS,   0x6366F1, 0xA855F7, "CosmicOS" },
 	{ ICON_PACMAN,   0x1E293B, 0x0F172A, "Pac-Man" },
 	{ ICON_SECURITY, 0x10B981, 0x047857, "Lock" },
 	{ ICON_POWER,    0xEF4444, 0xB91C1C, "Power" },
@@ -203,14 +203,15 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 	gfx_draw_wallpaper();
 	gfx_draw_status_bar("BOOTLOADER", g_touch_ok);
 
-	nova_w = gfx_text_width(5, "Nova");
-	lk_w = gfx_text_width(5, "LK");
+	nova_w = gfx_text_width(5, COSMICLK_BRAND_A);
+	lk_w = gfx_text_width(5, COSMICLK_BRAND_B);
 	x = (g_w - (nova_w + lk_w)) / 2;
-	gfx_draw_text_shadow(x, g_brand_y, 5, t->accent, "Nova");
-	gfx_draw_text_shadow(x + nova_w, g_brand_y, 5, 0xFFFFFF, "LK");
+	gfx_draw_text_shadow(x, g_brand_y, 5, t->accent, COSMICLK_BRAND_A);
+	gfx_draw_text_shadow(x + nova_w, g_brand_y, 5, 0xFFFFFF, COSMICLK_BRAND_B);
+	gfx_draw_star_accent(x + nova_w + lk_w + 18, g_brand_y + 34, 14, t->accent);
 
-	gfx_draw_pill((g_w - 380) / 2, g_brand_y + 92, 380, 42,
-		      0x142038, 0xE2ECFF, "REALME C21  -  RMX3201", 2);
+	gfx_draw_pill((g_w - 420) / 2, g_brand_y + 92, 420, 42,
+		      0x142038, 0xE2ECFF, COSMICLK_DEVICE, 2);
 
 	pw = gfx_text_width(2, NOVALK_CREDIT_PREFIX);
 	nw = gfx_text_width(2, NOVALK_CREDIT_NAME);
@@ -271,7 +272,7 @@ void boot_menu_select(void)
 	int x = 0, y = 0, touching;
 	int i;
 
-	dprintf(INFO, "\n[BOOTMENU] NovaLK 2.0 boot menu\n");
+	dprintf(INFO, "\n[BOOTMENU] CosmicLK 2.0 boot menu\n");
 
 #ifdef MTK_KPD_CTRL_SUPPORT
 	mtk_keypad_init();

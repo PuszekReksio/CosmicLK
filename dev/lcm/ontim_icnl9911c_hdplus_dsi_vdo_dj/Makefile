@@ -1,0 +1,7 @@
+#
+# Makefile for the ontim_icnl9911c_hdplus_dsi_vdo_dj LCM driver
+#
+
+obj-y += ontim_icnl9911c_hdplus_dsi_vdo_dj.o
+
+ccflags-$(CONFIG_MTK_LCM) += -I$(srctree)/drivers/misc/mediatek/lcm/inc

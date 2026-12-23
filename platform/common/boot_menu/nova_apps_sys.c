@@ -99,7 +99,7 @@ static void info_draw_all(struct nova_rect *back_btn, int touch_ok)
 
 	y = c2.y + 66;
 	gfx_draw_text(c2.x + 24, y, 2, t->text_dim, "DEVICE");
-	gfx_draw_text_right(c2.x + c2.w - 24, y, 2, 0xFFFFFF, "Realme C21 (RMX3201)");
+	gfx_draw_text_right(c2.x + c2.w - 24, y, 2, 0xFFFFFF, COSMICLK_DEVICE_FULL);
 	y += 50;
 
 	gfx_draw_text(c2.x + 24, y, 2, t->text_dim, "SOC / REV");
@@ -514,7 +514,7 @@ void nova_app_logs(int touch_ok)
 
 				if (strstr(s, "ERR") || strstr(s, "FAIL") || strstr(s, "fail"))
 					col = t->danger;
-				else if (strstr(s, "NOVALK") || strstr(s, "BOOTMENU"))
+				else if (strstr(s, "COSMIC") || strstr(s, "BOOTMENU"))
 					col = t->accent;
 				else if (strstr(s, "OK") || strstr(s, "READY"))
 					col = t->ok;

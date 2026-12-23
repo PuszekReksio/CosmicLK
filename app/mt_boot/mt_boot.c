@@ -1758,11 +1758,13 @@ int boot_linux_from_storage(void)
 	 */
 	bootargs_init((void *)tags_target_addr);
 
+#ifdef C21_OPLUS_FIXUPS
 	/* Realme C21 / RMX3201: the stock LK exported the project name via
 	 * androidboot.prjname.  Keep the same value for OPPO components that
 	 * still parse the command line instead of the oplus_project node.
 	 */
 	cmdline_append("androidboot.prjname=20701");
+#endif
 
 	custom_port_in_kernel(g_boot_mode, cmdline_get());
 
@@ -1806,6 +1808,18 @@ int boot_linux_from_storage(void)
 	if (g_boot_mode != RECOVERY_BOOT)
 		cmdline_append("androidboot.force_normal_boot=1");
 #endif
+#endif
+
+#ifdef ONTIM_ICNL9911C_HDPLUS_DSI_VDO_DJ
+	{
+		/* Stock borag LK passes the panel's 0xF6 value to the LCM driver. */
+		extern unsigned int borag_lcm_reg_f6;
+		char reg_f6[40];
+
+		snprintf(reg_f6, sizeof(reg_f6), "androidboot.reg0xf6=%u",
+			 borag_lcm_reg_f6);
+		cmdline_append(reg_f6);
+	}
 #endif
 
 	/* pass the meta_log_disable to user space logger, default is enable */
@@ -2039,7 +2053,7 @@ void mt_boot_init(const struct app_descriptor *app)
 	boot_linux_from_storage();
 
 	/*
-	 * C21 / RMX3201: only enter fastboot when it was explicitly selected.
+	 * CosmicLK: only enter fastboot when it was explicitly selected.
 	 * If the kernel could not be started, reboot so the boot menu comes
 	 * back instead of silently dropping the user into fastboot again.
 	 */

@@ -175,7 +175,7 @@ static void fb_paint_console(void)
 		gfx_draw_text(r->x + 24, r->y + 62, 2, t->text_dim,
 			      "> fastboot devices");
 		gfx_draw_text(r->x + 24, r->y + 98, 2, t->text_dim,
-			      "> fastboot oem novalk-info");
+			      "> fastboot oem cosmic-info");
 		return;
 	}
 
@@ -320,15 +320,16 @@ void novalk_fastboot_ui_show(void)
 
 	y = NOVA_STATUS_BAR_H + 22;
 	{
-		int nw = gfx_text_width(4, "Nova");
-		int lw = gfx_text_width(4, "LK");
+		int nw = gfx_text_width(4, COSMICLK_BRAND_A);
+		int lw = gfx_text_width(4, COSMICLK_BRAND_B);
 		int bx = (g_w - (nw + lw)) / 2;
 		int pw = gfx_text_width(2, NOVALK_CREDIT_PREFIX);
 		int cw2 = gfx_text_width(2, NOVALK_CREDIT_NAME);
 		int cx = (g_w - (pw + cw2)) / 2;
 
-		gfx_draw_text_shadow(bx, y, 4, t->accent, "Nova");
-		gfx_draw_text_shadow(bx + nw, y, 4, 0xFFFFFF, "LK");
+		gfx_draw_text_shadow(bx, y, 4, t->accent, COSMICLK_BRAND_A);
+		gfx_draw_text_shadow(bx + nw, y, 4, 0xFFFFFF, COSMICLK_BRAND_B);
+		gfx_draw_star_accent(bx + nw + lw + 14, y + 26, 11, t->accent);
 		y += 72;
 		gfx_draw_text(cx, y, 2, t->text_dim, NOVALK_CREDIT_PREFIX);
 		gfx_draw_text(cx + pw, y, 2, t->accent, NOVALK_CREDIT_NAME);
@@ -344,7 +345,7 @@ void novalk_fastboot_ui_show(void)
 			  ICON_FASTBOOT, 0x2563EB, 0x06B6D4, 0);
 	gfx_draw_text_shadow(g_hero_r.x + 134, g_hero_r.y + 26, 3, 0xFFFFFF, "FASTBOOT MODE");
 	gfx_draw_text(g_hero_r.x + 134, g_hero_r.y + 82, 2, t->accent,
-		      "REALME C21  -  USB FASTBOOT");
+		      COSMICLK_DEVICE_SHORT "  -  USB FASTBOOT");
 	y += g_hero_r.h + 22;
 
 	g_info_r.x = mx;

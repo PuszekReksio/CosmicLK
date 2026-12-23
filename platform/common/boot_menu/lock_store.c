@@ -59,7 +59,11 @@ static void prefs_set_defaults(struct novalk_prefs *p)
 	p->brightness = 90;
 	p->haptics = 1;
 	p->boot_timeout = 0;
+#ifdef NOVALK_TOUCH_DIAG
+	p->touch_diag = NOVALK_TOUCH_DIAG;
+#else
 	p->touch_diag = 0;
+#endif
 	p->snake_walls = 0;
 	p->snake_best = 0;
 	p->game2048_best = 0;

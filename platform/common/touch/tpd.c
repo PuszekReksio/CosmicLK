@@ -6,10 +6,16 @@
 #include <lk_builtin_dtb.h>
 #include <dev/tpd.h>
 #include <target/cust_tpd.h>
+#ifdef MTK_TPD_CHIPONE
+#include "tpd_chipone.h"
+#else
 #include "tpd_himax.h"
+#endif
 
+#ifndef MTK_TPD_CHIPONE
 #define TPD_MAX_BUS	6
 #define TPD_I2C_ADDR	0x48
+#endif
 
 /* Filled by the transports, shown by the boot menu (see dev/tpd.h). */
 struct tpd_diag g_tpd_diag;
@@ -26,6 +32,7 @@ static char tpd_label[16] = "touch";
 
 static int tpd_transport = TPD_TRANSPORT_NONE;
 
+#ifndef MTK_TPD_CHIPONE
 /*
  * MT6765 I2C controller base addresses, in controller index order.
  * The vendor DT describes the touch controller as a child of one of these
@@ -124,9 +131,15 @@ static int tpd_dt_lookup(int *bus, u8 *addr, int *rst_gpio)
 
 	return -1;
 }
+#endif /* !MTK_TPD_CHIPONE */
 
 static void tpd_set_name(u32 product_id)
 {
+#ifdef MTK_TPD_CHIPONE
+	(void)product_id;
+	strcpy(tpd_label, "ICNL9911C");
+	return;
+#else
 	if ((product_id & 0xffffff) == 0x83102d)
 		strcpy(tpd_label, "HX83102D");
 	else if ((product_id & 0xffff00) == 0x831100)
@@ -139,10 +152,37 @@ static void tpd_set_name(u32 product_id)
 		strcpy(tpd_label, "touch");
 	else
 		strcpy(tpd_label, "Himax");
+#endif
 }
 
 int tpd_init(void)
 {
+#ifdef MTK_TPD_CHIPONE
+	u32 product_id = 0;
+
+	if (tpd_ready)
+		return 0;
+
+	/*
+	 * Borag (Moto E22): Chipone ICNL9911C on SPI2, reset GPIO174,
+	 * IRQ GPIO0.  There is no I2C touch path on this board.
+	 */
+	if (chipone_spi_tpd_probe(&product_id) == 0) {
+		tpd_transport = TPD_TRANSPORT_SPI;
+		tpd_bus = -1;
+		tpd_product_id = product_id;
+		tpd_ready = 1;
+		tpd_set_name(tpd_product_id);
+		dprintf(CRITICAL, "tpd: %s ready on spi2 cs0 (id 0x%x)\n",
+			tpd_label, tpd_product_id);
+		return 0;
+	}
+
+	if (g_tpd_diag.err == TPD_ERR_NONE)
+		g_tpd_diag.err = TPD_ERR_NOT_FOUND;
+	dprintf(CRITICAL, "tpd: no touch controller found, keys only\n");
+	return -1;
+#else
 	int dt_bus = TPD_I2C_BUS_DEFAULT;
 	int rst_gpio = TPD_RST_GPIO_DEFAULT;
 	u8 addr = TPD_I2C_ADDR_DEFAULT;
@@ -230,6 +270,7 @@ done:
 	dprintf(CRITICAL, "tpd: %s ready on i2c%d addr 0x%x (id 0x%x)\n",
 		tpd_label, tpd_bus, addr, tpd_product_id);
 	return 0;
+#endif
 }
 
 int tpd_available(void)
@@ -253,10 +294,18 @@ int tpd_read(int *x, int *y)
 	ret = 0;
 	switch (tpd_transport) {
 	case TPD_TRANSPORT_SPI:
+#ifdef MTK_TPD_CHIPONE
+		ret = chipone_spi_tpd_read_event(&px, &py);
+#else
 		ret = himax_spi_tpd_read_event(&px, &py);
+#endif
 		break;
 	case TPD_TRANSPORT_I2C:
+#ifdef MTK_TPD_CHIPONE
+		return -1;
+#else
 		ret = himax_tpd_read_event(&px, &py);
+#endif
 		break;
 	default:
 		return -1;

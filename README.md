@@ -1,32 +1,43 @@
 ## What is CosmicLK?
 
-**CosmicLK** is a fork of **NovaLK** — a custom MediaTek **Little Kernel (LK)** bootloader environment built around an anti-aliased 32-bit true-color graphics compositor, unified touch/haptics input stack, persistent flash settings, and a smartphone-style **NovaOS** launcher running directly in bootloader space.
+**CosmicLK** is a custom MediaTek **Little Kernel (LK)** bootloader environment, forked from NovaLK, built around an anti-aliased 32-bit true-color graphics compositor, unified touch/haptics input stack, persistent flash settings, and a smartphone-style **CosmicOS** launcher running directly in bootloader space — wrapped in a deep-space cosmic theme of starfields, nebulae, a ringed planet and comets.
 
-> **Credits:** Huge thanks to the original developer of **NovaLK** for creating this awesome base project.
+> **Credits:** Huge thanks to the original developer of **NovaLK** for creating this awesome base project. CosmicLK is developed by Puszek/Elmendezz.
 
-### Roadmap & Current Work
+### Roadmap
 
-We are actively working on bringing many new features and improvements to **CosmicLK**:
-
-- [ ] Fix display framebuffer issues
+- [x] Fix display framebuffer issues
 - [ ] Add more Fastboot commands
 
 ### Key Highlights
 
-- **High-Speed Dirty-Region Graphics Engine (`nova_gfx`)**: Temporary offscreen shadow compositing with scanline-level cache flushing (`video_flush_region`) on DSI video-mode panels for tear-free, low-latency UI updates and smooth slide transitions.
-- **Realistic Smartphone Launcher UI (`NovaOS 2.0`)**: Multi-stop procedural aurora wallpapers, frosted-glass panels and floating dock, live RTC/telemetry hero widget, quick brightness and theme bar, and vibrant true-color gradient squircle app icons.
+- **High-Speed Dirty-Region Graphics Engine (`nova_gfx`)**: Temporary offscreen shadow compositing with scanline-level cache flushing (`video_flush_region`) on DSI video-mode panels for tear-free, low-latency UI updates and smooth slide transitions. The procedural wallpapers draw a deep-space nebula gradient, a twinkling starfield, a ringed planet and a crossing comet in every accent theme.
+- **Cosmic Smartphone Launcher UI (`CosmicOS`)**: Five cosmic themes (Nebula Blue, Aurora Green, Solar Flare, Crimson Nebula, Quantum Violet), frosted-glass panels and floating dock, live RTC/telemetry hero widget, quick brightness and theme bar, and vibrant true-color gradient squircle app icons.
 - **Unified Input & Non-Blocking Haptics (`nova_input`)**: Debounced touch tap/release and directional swipe detection across all screens, hardware key fallback (`VOL+`/`VOL-`/`POWER`), and non-blocking MT6357 PMIC vibration feedback.
 - **Persistent Settings & Boot Security (`lock_store`, `lock_ui`)**: Dual-slot CRC32-protected storage in flash supporting SHA-256 PIN/Pattern boot lock alongside persistent theme, backlight brightness, haptics, auto-boot timer, diagnostics toggle, and game high scores.
-- **Built-in NovaOS Suite**:
+- **Built-in CosmicOS Suite**:
   - **System & Diagnostics**: System Info, GPT Storage Explorer with live Partition Header Hex Dump, Preloader/LK RAM Boot Log Viewer, Hardware Diagnostics (Touch Canvas, Display RGB/Pattern Test, Live Keys & Haptics), Settings, and 4-stage CONSYS Wi-Fi bring-up console.
   - **Utilities & Games**: Hardware RTC Analog/Digital Clock & Stopwatch with laps, Calculator, Paint Studio (8 colors, eraser, 3 brush sizes), **Pac-Man**, **Snake** (with wall-wrap mode), and **2048**.
-- **Upgraded Fastboot Interface & OEM Commands**: Live USB connection telemetry, real-time Fastboot Command Activity Console, touch reboot/power actions, and custom OEM commands (`fastboot oem novalk-info`, `fastboot oem battery`, `fastboot oem backlight <10-100>`, `fastboot oem reboot-menu`).
+- **Upgraded Fastboot Interface & OEM Commands**: Live USB connection telemetry, real-time Fastboot Command Activity Console, touch reboot/power actions, and custom OEM commands (`fastboot oem cosmic-info` (alias `oem novalk-info`), `fastboot oem battery`, `fastboot oem backlight <10-100>`, `fastboot oem reboot-menu`).
 
 ## Supported Hardware
 
 | Category | Supported Configuration |
 |:---|:---|
-| **Device** | Motorola Moto E22 (`borag`) |
-| **SoC / PMIC** | MediaTek MT6765 / MT6357 |
-| **LCM** | `placeholder` (720x1600) |
-| **Touchscreen** | placeholder |
+| **Device** | Motorola Moto E22 (XT2239 / `borag`, MT6765) |
+| **SoC / PMIC** | MediaTek MT6765 (Helio G37) / MT6357, MT6370 charger |
+| **Display** | `ontim_icnl9911c_hdplus_dsi_vdo_dj` (ICNL9911C, 720x1600, 4 lanes, 90 Hz) |
+| **Display bias** | NT50358A on I2C6 (0x3E), ENP GPIO172, ENN GPIO173 |
+| **Touchscreen** | Chipone ICNL9911C on SPI2 (4 MHz, mode 0), reset GPIO174, IRQ GPIO0 |
+| **Boot layout** | A/B recovery-as-boot (`first_stage_ramdisk`), single-entry DTBO (`id = 0`) |
+
+The original Realme C21 (RMX3201 / `rmx2180`) port is preserved as a second build target (`make rmx2180`); its OPPO-specific behaviour is gated behind the `C21_OPLUS_FIXUPS` define.
+
+## Building
+
+```sh
+make borag    TOOLCHAIN_PREFIX=path/to/arm-linux-androideabi-
+make rmx2180 TOOLCHAIN_PREFIX=path/to/arm-linux-androideabi-
+```
+
+Outputs land in `build-borag/` (`lk.img`, `lk-bin.img`, `lk-verified.img`, `lk-dtb.img`) and `build-rmx2180/`.

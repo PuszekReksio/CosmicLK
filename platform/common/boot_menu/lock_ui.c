@@ -538,7 +538,7 @@ void novalk_lock_gate(int touch_ok)
 	while (1) {
 		lockout_wait();
 
-		prompt(type, "NovaLK",
+		prompt(type, "CosmicLK",
 		       type == LOCK_PATTERN ? "Draw pattern to unlock" :
 					      "Enter PIN to unlock",
 		       st, st != NULL, 0, 1, cred);

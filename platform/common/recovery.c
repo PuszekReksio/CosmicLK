@@ -235,6 +235,7 @@ BOOL recovery_check_command_trigger(void)
 	free(pdata);
 
 	if (strcmp(misc_msg.command, "boot-recovery")==0) {
+#ifdef C21_OPLUS_FIXUPS
 		/*
 		 * C21/RMX3201: Android writes a sticky boot-recovery command
 		 * when FBE fails.  The recovery image on this device is signed
@@ -247,9 +248,15 @@ BOOL recovery_check_command_trigger(void)
 		recovery_clear_command();
 		g_boot_mode = NORMAL_BOOT;
 		return FALSE;
+#else
+		dprintf(INFO, "[RECOVERY] boot-recovery command\n");
+		g_boot_mode = RECOVERY_BOOT;
+		return TRUE;
+#endif
 	}
 
 	if (strcmp(misc_msg.command, "boot-fastboot")==0) {
+#ifdef C21_OPLUS_FIXUPS
 		/*
 		 * C21/RMX3201: boot-fastboot is a one-shot Android request for
 		 * fastbootd.  Nothing used to clear it when fastbootd was never
@@ -261,6 +268,15 @@ BOOL recovery_check_command_trigger(void)
 		recovery_clear_command();
 		g_boot_mode = NORMAL_BOOT;
 		return FALSE;
+#else
+		/*
+		 * A/B recovery-as-boot: boot the recovery ramdisk and let
+		 * userspace fastbootd consume the BCB command.
+		 */
+		dprintf(INFO, "[RECOVERY] boot-fastboot command -> recovery\n");
+		g_boot_mode = RECOVERY_BOOT;
+		return TRUE;
+#endif
 	}
 
 	return FALSE;

@@ -362,12 +362,51 @@ void cmd_continue(const char *arg, void *data, unsigned sz)
 
 #ifdef FASTBOOT_DUMP_LOG
 #define LK_LOG_DUMP_SIZE (21)
+
+/* Bring-up aid: live display registers go into the log before it is dumped. */
+static void disp_reg_dump(const char *name, u32 base, u32 start, u32 end)
+{
+	u32 off;
+
+	for (off = start; off < end; off += 16) {
+		volatile u32 *r = (volatile u32 *)(base + off);
+
+		dprintf(CRITICAL, "REG %s %03x: %08x %08x %08x %08x\n",
+			name, off, r[0], r[1], r[2], r[3]);
+	}
+}
+
+static void disp_diag_dump(void)
+{
+	disp_reg_dump("dsi", 0x14014000, 0x000, 0x0a0);
+	disp_reg_dump("phy", 0x14014000, 0x100, 0x120);
+	disp_reg_dump("rdma", 0x1400d000, 0x000, 0x100);
+	disp_reg_dump("ovl", 0x1400b000, 0x000, 0x070);
+	disp_reg_dump("ovl2l", 0x1400c000, 0x000, 0x040);
+	disp_reg_dump("mutex", 0x14001000, 0x020, 0x040);
+	disp_reg_dump("cg", 0x14000000, 0x100, 0x120);
+	disp_reg_dump("path", 0x14000000, 0xf30, 0xf70);
+	/* second sample: shows whether the line counters are moving */
+	disp_reg_dump("rdma2", 0x1400d000, 0x0f0, 0x100);
+}
+
 void cmd_oem_dump_log(const char *arg, void *data, unsigned int sz)
 {
 	u32 add, size, i;
 	char buf[LK_LOG_DUMP_SIZE];
+	char msg[192];
+	u32 ls_addr = 0, ls_size = 0;
+	struct sram_log_header *sh;
 
 	memset(buf, 0, LK_LOG_DUMP_SIZE);
+	disp_diag_dump();
+	sram_log_store_addr_size(&ls_addr, &ls_size);
+	sh = (struct sram_log_header *)ls_addr;
+	snprintf(msg, sizeof(msg), "LOGDBG pl=0x%x/0x%x lk=0x%x/0x%x",
+		 sh->dram_curlog_header.off_pl, sh->dram_curlog_header.sz_pl,
+		 sh->dram_curlog_header.off_lk, sh->dram_curlog_header.sz_lk);
+	fastboot_info(msg);
+	fastboot_info("LOGDBG dumping");
 	add = current_buf_addr_get();
 	size = current_buf_pl_lk_log_size_get();
 	log_store_enable = false;
