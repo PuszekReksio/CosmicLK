@@ -5,6 +5,12 @@
 #include <platform/mt_gpt.h>
 #include <platform/mt_rtc.h>
 #include <platform/timer.h>
+#include <platform/mtk_wdt.h>
+#include <platform/mt_leds.h>
+#include <platform/mtk_key.h>
+#ifdef MTK_TPD_SUPPORT
+#include <dev/tpd.h>
+#endif
 #include <video.h>
 #include <boot_menu.h>
 #include "lock_store.h"
@@ -17,6 +23,8 @@
 
 static int W, H;
 static int g_touch;
+static int g_keys_only;	/* touch is unusable: enter with the keys */
+static int g_passed;	/* unlocked once since power-on */
 static struct nova_input g_in;
 
 static void draw_lock_header(const char *heading, const char *sub,
@@ -94,7 +102,14 @@ static void show_toast_screen(const char *title, const char *text, u32 color, in
 	if (text)
 		gfx_draw_text_center(W / 2, card.y + 144, 2, gfx_theme()->text_dim, text);
 	gfx_present_full();
-	mdelay(ms);
+	{
+		ulong t0 = get_timer(0);
+
+		while (get_timer(t0) < (ulong)ms) {
+			nova_haptic_service();
+			mdelay(10);
+		}
+	}
 }
 
 static struct nova_rect g_keyr[12];
@@ -177,6 +192,10 @@ static int pin_prompt_touch(const char *heading, const char *sub,
 	while (1) {
 		int ev = nova_input_poll(&g_in, &x, &y, &touching);
 		int i;
+
+		/* a volume key switches to key entry (broken touch panel) */
+		if (ev & (NEV_VOLUP | NEV_VOLDN))
+			return -1;
 
 		if (ev & NEV_TAP) {
 			if (cancellable && nova_inside(&g_cancel, x, y)) {
@@ -320,6 +339,9 @@ restart:
 	while (1) {
 		int ev = nova_input_poll(&g_in, &x, &y, &touching);
 
+		if (ev & (NEV_VOLUP | NEV_VOLDN))
+			return -1;
+
 		if (touching) {
 			int steps, s, dx, dy;
 
@@ -389,7 +411,8 @@ restart:
 }
 
 static int key_prompt(int type, const char *heading, const char *sub,
-		      const char *status, int status_err, char *out)
+		      const char *status, int status_err, int cancellable,
+		      char *out)
 {
 	const struct nova_theme *t = gfx_theme();
 	int max = (type == LOCK_PIN) ? LOCK_PIN_MAX : LOCK_PAT_MAX;
@@ -413,6 +436,9 @@ static int key_prompt(int type, const char *heading, const char *sub,
 		snprintf(num, sizeof(num), "%d", cand);
 		gfx_draw_text_center(W / 2, 514, 8, t->accent, num);
 		gfx_draw_text_center(W / 2, 720, 2, t->text_dim, "VOL+ next   VOL- add   POWER ok");
+		if (cancellable && !len)
+			gfx_draw_text_center(W / 2, 760, 2, t->text_dim,
+					     "POWER with nothing entered: cancel");
 		gfx_present_full();
 
 		for (;;) {
@@ -438,6 +464,10 @@ static int key_prompt(int type, const char *heading, const char *sub,
 				nova_haptic_tick();
 			}
 		} else if (ev & NEV_PWR) {
+			if (cancellable && !len) {
+				out[0] = '\0';
+				return 0;
+			}
 			if (len >= min) {
 				nova_haptic_confirm();
 				return 1;
@@ -453,13 +483,22 @@ static int prompt(int type, const char *heading, const char *sub,
 		  const char *status, int status_err, int cancellable,
 		  int show_clock, char *out)
 {
-	if (!g_touch)
-		return key_prompt(type, heading, sub, status, status_err, out);
-	if (type == LOCK_PATTERN)
-		return pattern_prompt_touch(heading, sub, status, status_err,
-					    cancellable, show_clock, out);
-	return pin_prompt_touch(heading, sub, status, status_err,
-				cancellable, show_clock, out);
+	int ret = -1;
+
+	if (g_touch && !g_keys_only) {
+		if (type == LOCK_PATTERN)
+			ret = pattern_prompt_touch(heading, sub, status, status_err,
+						   cancellable, show_clock, out);
+		else
+			ret = pin_prompt_touch(heading, sub, status, status_err,
+					       cancellable, show_clock, out);
+		if (ret >= 0)
+			return ret;
+		g_keys_only = 1;
+	}
+
+	return key_prompt(type, heading, sub, status, status_err, cancellable,
+			  out);
 }
 
 static const char *type_name(int type)
@@ -521,18 +560,33 @@ void novalk_lock_gate(int touch_ok)
 	char status[44];
 	const char *st = NULL;
 	int type;
+	int tries;
 
 	lockstore_init();
-	if (!lockstore_enabled())
+	if (!lockstore_enabled() && !lockstore_read_failed())
 		return;
 
-	if (gfx_init(0) != 0)
-		return;
+	for (tries = 0; gfx_init(0) != 0; tries++) {
+		if (tries >= 3) {
+			dprintf(CRITICAL, "[LOCK] no display, cannot ask\n");
+			return;
+		}
+		mdelay(100);
+	}
 
 	W = gfx_width();
 	H = gfx_height();
 	g_touch = touch_ok;
 	nova_input_init(&g_in, touch_ok);
+	g_keys_only = 0;
+
+	if (!lockstore_enabled()) {
+		/* locking everyone out here could not be undone: warn only */
+		show_toast_screen("LOCK UNREADABLE", "Continuing unprotected",
+				  gfx_theme()->danger, 3000);
+		gfx_shutdown();
+		return;
+	}
 	type = lockstore_type();
 
 	while (1) {
@@ -546,6 +600,8 @@ void novalk_lock_gate(int touch_ok)
 		if (lockstore_verify(cred)) {
 			lockstore_note_ok();
 			memset(cred, 0, sizeof(cred));
+			g_passed = 1;
+			nova_haptic_stop();
 			gfx_shutdown();
 			return;
 		}
@@ -563,6 +619,34 @@ void novalk_lock_gate(int touch_ok)
 		}
 		st = status;
 	}
+}
+
+void novalk_lock_check(void)
+{
+	struct novalk_prefs prefs;
+	int touch_ok = 0;
+
+	if (g_passed)
+		return;
+
+	lockstore_init();
+	if (!lockstore_enabled() && !lockstore_read_failed())
+		return;
+
+	mtk_wdt_disable();
+#ifdef MTK_KPD_CTRL_SUPPORT
+	mtk_keypad_init();
+#endif
+	mt65xx_backlight_on();
+#ifdef MTK_TPD_SUPPORT
+	touch_ok = (tpd_init() == 0);
+#endif
+	lockstore_get_prefs(&prefs);
+	gfx_set_theme(prefs.theme_id);
+	nova_haptic_set_enabled(prefs.haptics);
+	novalk_backlight_set_percent(prefs.brightness);
+	novalk_lock_gate(touch_ok);
+	mtk_wdt_init();
 }
 
 static int verify_current(void)
@@ -758,6 +842,7 @@ void novalk_lock_settings(int touch_ok)
 	W = gfx_width();
 	H = gfx_height();
 	g_touch = touch_ok;
+	g_keys_only = 0;
 	nova_input_init(&g_in, touch_ok);
 	lockstore_init();
 

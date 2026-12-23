@@ -230,6 +230,13 @@ void boot_mode_select(void)
 				return;
 			}
 #endif
+#ifdef BORAG_VOLDN_FASTBOOT
+			/* VOLUME DOWN is also the factory key: fastboot wins */
+			if (mtk_detect_key(MT65XX_MENU_OK_KEY)) {
+				g_boot_mode = FASTBOOT;
+				return;
+			}
+#endif
 			if (!factory_forbidden) {
 				if (mtk_detect_key(MT65XX_FACTORY_KEY)) {
 					g_boot_mode = FACTORY_BOOT;

@@ -60,6 +60,11 @@
 #include <part_interface.h>
 #include <platform/errno.h>
 
+extern void *get_fastboot_boot_image(uint32_t *len);
+
+/* set once the boot header has been parsed and memory reserved for it */
+static int bootinfo_done;
+
 
 #define KB (1024)
 #define MB (1024 * KB)
@@ -421,6 +426,14 @@ static uint32_t boot_post_processing(AvbOps *ops, uint32_t bootimg_type,
 	if (slot_data == NULL)
 		return AVB_IO_RESULT_ERROR_IO;
 
+	/* nothing readable on flash: the RAM image path below takes over */
+	if (!slot_data->num_loaded_partitions) {
+		uint32_t ram_len = 0;
+
+		if (get_fastboot_boot_image(&ram_len))
+			return AVB_IO_RESULT_ERROR_IO;
+	}
+
 	/*
 	 * Make sure androidboot.vbmeta.{hash_alg,size,digest} reaches the
 	 * kernel even when verification is disabled in the top-level vbmeta.
@@ -438,16 +451,27 @@ static uint32_t boot_post_processing(AvbOps *ops, uint32_t bootimg_type,
 #ifndef PRELOAD_PARTITION_SUPPORT
 	/* relocate boot image from slot data to its target buffer */
 	for (i = 0; i < slot_data->num_loaded_partitions; i++) {
+			const void *src = slot_data->loaded_partitions[i].data;
+			uint32_t len = slot_data->loaded_partitions[i].data_size;
+			uint32_t ram_len = 0;
+			void *ram_img = get_fastboot_boot_image(&ram_len);
+
+			if (ram_img && !strncmp(slot_data->loaded_partitions[i].partition_name,
+						"boot", 4)) {
+				src = ram_img;
+				len = ram_len;
+			}
+
 			boot_load_addr = bootimg_alloc_work_buf(slot_data->loaded_partitions[i].partition_name,
-				slot_data->loaded_partitions[i].data_size);
+				len);
 			if (!boot_load_addr)
 				panic("fail to allocate boot img workbuf\n");
-			memcpy((void *)boot_load_addr,
-			       (void *)((uint8_t *)slot_data->loaded_partitions[i].data),
-			       slot_data->loaded_partitions[i].data_size);
+			/* the download buffer and the work buffer can be the same */
+			memmove((void *)boot_load_addr, src, len);
 	}
 #endif
 	load_bootinfo_bootimg(boot_load_addr);
+	bootinfo_done = 1;
 	prepare_kernel_dtb();
 #ifdef SYSTEM_AS_ROOT
 	if (bootimg_type == BOOTIMG_TYPE_BOOT) {
@@ -539,6 +563,45 @@ uint32_t handle_vboot_state(uint32_t bootimg_type)
 		return ERR_VB_STATE_SET_CMDLINE_FAIL;
 
 	return ret;
+}
+
+/*
+ * "fastboot boot" (unlocked devices only) has to work even when the boot
+ * partition cannot be read or parsed: load the downloaded image on its own.
+ */
+static int boot_ram_image(uint32_t bootimg_type)
+{
+	uint32_t len = 0;
+	void *img = get_fastboot_boot_image(&len);
+	void *buf;
+	const char *suffix;
+	char opt[96];
+
+	if (!img)
+		return -1;
+
+	if (!bootinfo_done) {
+		buf = bootimg_alloc_work_buf("boot", len);
+		if (!buf)
+			return -1;
+		memmove(buf, img, len);
+		if (load_bootinfo_bootimg(buf))
+			return -1;
+		bootinfo_done = 1;
+		prepare_kernel_dtb();
+	} else {
+		buf = get_img_work_buf("boot");
+	}
+
+	cmdline_append(CMDLINE_ROOT_RAM);
+	suffix = get_suffix();
+	if (suffix && snprintf(opt, sizeof(opt),
+			       "androidboot.slot_suffix=%s androidboot.slot=%s",
+			       suffix, suffix + 1) > 0)
+		cmdline_append(opt);
+	set_bootimg_loaded((uint32_t)buf);
+
+	return 0;
 }
 
 int load_vfy_boot(uint32_t bootimg_type, uint32_t addr)
@@ -685,6 +748,18 @@ int load_vfy_boot(uint32_t bootimg_type, uint32_t addr)
 	}
 
 end:
+	{
+		uint32_t ram_len = 0;
+
+		if (get_fastboot_boot_image(&ram_len) &&
+		    (ret || avb_ret != AVB_SLOT_VERIFY_RESULT_OK) &&
+		    !boot_ram_image(bootimg_type)) {
+			pal_log_err("[avb] boot partition unusable, using the RAM image\n");
+			ret = 0;
+			avb_ret = AVB_SLOT_VERIFY_RESULT_OK;
+		}
+	}
+
 	pal_log_err("[avb] boot/recovery vfy time = %d ms\n",
 		    (unsigned int)get_timer(img_vfy_time));
 

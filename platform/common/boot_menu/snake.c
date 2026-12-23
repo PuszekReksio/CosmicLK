@@ -49,9 +49,12 @@ static void save_prefs_best(void)
 	struct novalk_prefs p;
 
 	lockstore_get_prefs(&p);
+	if (p.snake_walls == (wrap_walls ? 1 : 0) &&
+	    best <= (int)p.snake_best)
+		return;
 	p.snake_walls = wrap_walls ? 1 : 0;
-	if (score > (int)p.snake_best)
-		p.snake_best = (u16)(score > 65535 ? 65535 : score);
+	if (best > (int)p.snake_best)
+		p.snake_best = (u16)(best > 65535 ? 65535 : best);
 	lockstore_save_prefs(&p);
 }
 
@@ -311,7 +314,6 @@ static int game_step(int *tick_ms, int touch_ok)
 		score += 10;
 		if (score > best) {
 			best = score;
-			save_prefs_best();
 		}
 		if (*tick_ms > TICK_MIN_MS)
 			*tick_ms -= TICK_STEP_MS;
@@ -425,6 +427,7 @@ restart:
 			over = game_step(&tick_ms, touch_ok);
 
 			if (over) {
+				save_prefs_best();
 				lock_until = get_timer(0) + 550;
 				nova_haptic_error();
 				draw_hud(touch_ok);
@@ -436,6 +439,7 @@ restart:
 		mdelay(8);
 	}
 
+	save_prefs_best();
 	nova_input_wait_release(touch_ok, 800);
 	gfx_shutdown();
 }

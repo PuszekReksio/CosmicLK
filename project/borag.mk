@@ -4,8 +4,10 @@
 # recovery ramdisk (first_stage_ramdisk) - i.e. recovery-as-boot.
 # Hardware facts were taken from the Motorola kernel source branch
 # (MotorolaMobilityLLC/kernel-mtk, S-12-release-SOWS) and the stock images:
-#   - panel:  ontim_icnl9911c_hdplus_dsi_vdo_dj (ICNL9911C, 720x1600, 90 Hz)
-#   - touch:  Chipone ICNL9911C on SPI2, reset GPIO174, IRQ GPIO0
+#   - panel:  ontim_icnl9911c_hdplus_dsi_vdo_dj (ICNL9911C) or
+#             ontim_ft8006s_hdplus_dsi_vdo_jz (FT8006S), 720x1600, 90 Hz,
+#             detected at boot
+#   - touch:  in the panel chip, on SPI2, reset GPIO174, IRQ GPIO0
 #   - bias:   NT50358A on I2C6 (0x3E), ENP GPIO172, ENN GPIO173
 #   - DTBO:   single entry, id 0 (dtbo.img has one dt_table_entry)
 
@@ -34,7 +36,7 @@ MTK_CHARGER_INTERFACE := yes
 
 # LCM Configuration
 MTK_LCM_PHYSICAL_ROTATION = 0
-CUSTOM_LK_LCM = "ontim_icnl9911c_hdplus_dsi_vdo_dj"
+CUSTOM_LK_LCM = "ontim_icnl9911c_hdplus_dsi_vdo_dj ontim_ft8006s_hdplus_dsi_vdo_jz"
 DEFINES += ONTIM_ICNL9911C_HDPLUS_DSI_VDO_DJ
 DEFINES += MTK_ROUND_CORNER_SUPPORT
 
@@ -116,3 +118,5 @@ DEFINES += NOVALK_TOUCH_DIAG=0
 
 # key
 MT6765_USE_FCHR_ENB_KEY = yes
+# Holding VOLUME DOWN at power-on enters fastboot (not factory mode).
+DEFINES += BORAG_VOLDN_FASTBOOT

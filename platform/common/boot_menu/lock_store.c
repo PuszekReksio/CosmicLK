@@ -46,10 +46,21 @@ typedef char lock_rec_size_check[(sizeof(struct lock_rec) == SECTOR) ? 1 : -1];
 static struct lock_rec cur;
 static struct novalk_prefs cur_prefs;
 static int prefs_ready;
-static int cur_slot = -1;
-static u64 part_size;
-static int part_ok;
 static int writable;
+static int read_failed;
+
+/*
+ * The records are kept in both bootloader slots, so switching the A/B slot
+ * neither drops the lock nor brings an old one back.
+ */
+struct lock_part {
+	const char *name;
+	u64 size;
+	int writable;
+	int slot;	/* slot holding this partition's newest record */
+};
+static struct lock_part parts[2];
+static int nparts;
 
 static void prefs_set_defaults(struct novalk_prefs *p)
 {
@@ -338,9 +349,9 @@ int lockstore_cred_valid(int type, const char *cred)
 /* Raw storage                                                        */
 /* ------------------------------------------------------------------ */
 
-static u64 slot_off(int slot)
+static u64 slot_off(const struct lock_part *p, int slot)
 {
-	return part_size - SLOT_AREA + (u64)slot * SECTOR;
+	return p->size - SLOT_AREA + (u64)slot * SECTOR;
 }
 
 static int rec_valid(const struct lock_rec *r)
@@ -372,14 +383,26 @@ static int sector_blank(const u8 *p)
  * Prove that the end of the partition is free: valid LK image header in
  * front, then BLANK_GUARD bytes of erased flash directly before the slots.
  */
-static int area_is_free(void)
+static int read_sector(const struct lock_part *p, u64 off, u8 *sec)
+{
+	int tries;
+
+	for (tries = 0; tries < 3; tries++)
+		if (partition_read(p->name, (off_t)off, sec, SECTOR) == SECTOR)
+			return 0;
+
+	read_failed = 1;
+	return -1;
+}
+
+static int area_is_free(const struct lock_part *p)
 {
 	static u8 sec[SECTOR] __attribute__((aligned(64)));
 	u32 magic;
 	u32 img_size;
 	u64 off;
 
-	if (partition_read(NOVALK_LOCK_PART, 0, sec, SECTOR) != SECTOR)
+	if (read_sector(p, 0, sec))
 		return 0;
 
 	magic = *(u32 *)(void *)sec;
@@ -388,29 +411,47 @@ static int area_is_free(void)
 		return 0;
 
 	/* The image (payload + header) must end before the guard area. */
-	if ((u64)img_size + SECTOR > part_size - SLOT_AREA - BLANK_GUARD)
+	if ((u64)img_size + SECTOR > p->size - SLOT_AREA - BLANK_GUARD)
 		return 0;
 
-	for (off = part_size - SLOT_AREA - BLANK_GUARD;
-	     off < part_size - SLOT_AREA; off += SECTOR) {
-		if (partition_read(NOVALK_LOCK_PART, (off_t)off, sec, SECTOR) !=
-		    SECTOR)
-			return 0;
-		if (!sector_blank(sec))
+	for (off = p->size - SLOT_AREA - BLANK_GUARD;
+	     off < p->size - SLOT_AREA; off += SECTOR) {
+		if (read_sector(p, off, sec) || !sector_blank(sec))
 			return 0;
 	}
 
 	return 1;
 }
 
-static int store_rec(const struct lock_rec *src)
+static int write_one(struct lock_part *p, const struct lock_rec *r)
 {
 	static u8 buf[SECTOR] __attribute__((aligned(64)));
 	static u8 chk[SECTOR] __attribute__((aligned(64)));
-	struct lock_rec r;
-	int slot;
+	int slot = (p->slot == 0) ? 1 : 0;
 
-	if (!part_ok || !writable)
+	memcpy(buf, r, SECTOR);
+	if (partition_write(p->name, (off_t)slot_off(p, slot), buf,
+			    SECTOR) != SECTOR)
+		return -1;
+
+	/* Read back: only trust the write if the data really is there. */
+	if (partition_read(p->name, (off_t)slot_off(p, slot), chk,
+			   SECTOR) != SECTOR)
+		return -1;
+	if (memcmp(buf, chk, SECTOR) != 0)
+		return -1;
+
+	p->slot = slot;
+	return 0;
+}
+
+static int store_rec(const struct lock_rec *src)
+{
+	static struct lock_rec r;
+	int i;
+	int done = 0;
+
+	if (!writable)
 		return -1;
 
 	memcpy(&r, src, sizeof(r));
@@ -419,23 +460,14 @@ static int store_rec(const struct lock_rec *src)
 	r.seq = cur.seq + 1;
 	r.crc = crc32_calc((const u8 *)&r, SECTOR - 4);
 
-	slot = (cur_slot == 0) ? 1 : 0;
+	for (i = 0; i < nparts; i++)
+		if (parts[i].writable && !write_one(&parts[i], &r))
+			done++;
 
-	memcpy(buf, &r, SECTOR);
-	if (partition_write(NOVALK_LOCK_PART, (off_t)slot_off(slot), buf,
-			    SECTOR) != SECTOR)
-		return -1;
-
-	/* Read back: only trust the write if the data really is there. */
-	if (partition_read(NOVALK_LOCK_PART, (off_t)slot_off(slot), chk,
-			   SECTOR) != SECTOR)
-		return -1;
-	if (memcmp(buf, chk, SECTOR) != 0)
+	if (!done)
 		return -1;
 
 	memcpy(&cur, &r, sizeof(cur));
-	cur_slot = slot;
-
 	return 0;
 }
 
@@ -443,58 +475,84 @@ static int store_rec(const struct lock_rec *src)
 /* Public API                                                         */
 /* ------------------------------------------------------------------ */
 
+static void add_part(const char *name)
+{
+	u64 size;
+
+	if (nparts >= 2 || partition_get_index_by_name(name) < 0)
+		return;
+
+	size = partition_get_size_by_name(name);
+	if (size < MIN_PART_SIZE || (size % SECTOR) != 0)
+		return;
+
+	parts[nparts].name = name;
+	parts[nparts].size = size;
+	parts[nparts].writable = 0;
+	parts[nparts].slot = -1;
+	nparts++;
+}
+
 void lockstore_init(void)
 {
 	static u8 sec[SECTOR] __attribute__((aligned(64)));
-	struct lock_rec a, b;
-	int va = 0;
-	int vb = 0;
+	static struct lock_rec rec;
+	int found = 0;
+	int i, s;
 
 	memset(&cur, 0, sizeof(cur));
-	cur_slot = -1;
-	part_ok = 0;
+	nparts = 0;
 	writable = 0;
+	read_failed = 0;
 
-	if (partition_get_index_by_name(NOVALK_LOCK_PART) < 0)
+	add_part("lk_a");
+	add_part("lk_b");
+	if (!nparts)
+		add_part(NOVALK_LOCK_PART);
+	if (!nparts) {
+		read_failed = 1;
 		return;
-
-	part_size = partition_get_size_by_name(NOVALK_LOCK_PART);
-	if (part_size < MIN_PART_SIZE || (part_size % SECTOR) != 0)
-		return;
-
-	part_ok = 1;
-
-	if (partition_read(NOVALK_LOCK_PART, (off_t)slot_off(0), sec, SECTOR) ==
-	    SECTOR) {
-		memcpy(&a, sec, SECTOR);
-		va = rec_valid(&a);
-	}
-	if (partition_read(NOVALK_LOCK_PART, (off_t)slot_off(1), sec, SECTOR) ==
-	    SECTOR) {
-		memcpy(&b, sec, SECTOR);
-		vb = rec_valid(&b);
 	}
 
-	if (va && (!vb || (int)(a.seq - b.seq) > 0)) {
-		memcpy(&cur, &a, sizeof(cur));
-		cur_slot = 0;
-		writable = 1;
-		prefs_unpack_from(&cur);
-	} else if (vb) {
-		memcpy(&cur, &b, sizeof(cur));
-		cur_slot = 1;
-		writable = 1;
-		prefs_unpack_from(&cur);
-	} else {
-		writable = area_is_free();
-		if (!prefs_ready) {
-			prefs_set_defaults(&cur_prefs);
-			prefs_ready = 1;
+	for (i = 0; i < nparts; i++) {
+		struct lock_part *p = &parts[i];
+		u32 newest = 0;
+
+		for (s = 0; s < 2; s++) {
+			if (read_sector(p, slot_off(p, s), sec))
+				continue;
+			memcpy(&rec, sec, SECTOR);
+			if (!rec_valid(&rec))
+				continue;
+
+			if (p->slot < 0 || (int)(rec.seq - newest) > 0) {
+				newest = rec.seq;
+				p->slot = s;
+			}
+			if (!found || (int)(rec.seq - cur.seq) > 0) {
+				memcpy(&cur, &rec, sizeof(cur));
+				found = 1;
+			}
 		}
+
+		p->writable = (p->slot >= 0) || area_is_free(p);
+		writable |= p->writable;
+	}
+
+	if (found) {
+		prefs_unpack_from(&cur);
+	} else if (!prefs_ready) {
+		prefs_set_defaults(&cur_prefs);
+		prefs_ready = 1;
 	}
 
 	dprintf(INFO, "[LOCK] store: enabled %d type %d writable %d\n",
 		cur.enabled, cur.type, writable);
+}
+
+int lockstore_read_failed(void)
+{
+	return read_failed;
 }
 
 int lockstore_enabled(void)
@@ -621,7 +679,7 @@ int lockstore_save_prefs(const struct novalk_prefs *in)
 	prefs_sanitize(&cur_prefs);
 	prefs_ready = 1;
 
-	if (!part_ok || !writable)
+	if (!writable)
 		return -1;
 
 	memcpy(&n, &cur, sizeof(n));

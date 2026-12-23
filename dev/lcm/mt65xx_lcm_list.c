@@ -57,6 +57,7 @@ extern LCM_DRIVER hct_nt35521s_dsi_vdo_hd_boe_50_xld;
 extern LCM_DRIVER hct_hx8394d_dsi_vdo_hd_cmi;
 extern LCM_DRIVER hx83102d_hdp_dsi_vdo_truly_truly_zal3251_lcm_drv;
 extern LCM_DRIVER ontim_icnl9911c_hdplus_dsi_vdo_dj_lcm_drv;
+extern LCM_DRIVER ontim_ft8006s_hdplus_dsi_vdo_jz_lcm_drv;
 
 LCM_DRIVER *lcm_driver_list[] = {
 #if defined(HCT_OTM1285A_DSI_VDO_HD_BOE)
@@ -93,6 +94,10 @@ LCM_DRIVER *lcm_driver_list[] = {
 
 #if defined(ONTIM_ICNL9911C_HDPLUS_DSI_VDO_DJ)
        &ontim_icnl9911c_hdplus_dsi_vdo_dj_lcm_drv,
+#endif
+
+#if defined(ONTIM_FT8006S_HDPLUS_DSI_VDO_JZ)
+	&ontim_ft8006s_hdplus_dsi_vdo_jz_lcm_drv,
 #endif
 
 };

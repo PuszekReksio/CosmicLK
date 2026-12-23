@@ -13,7 +13,8 @@ OBJS += \
 ifeq ($(MTK_TPD_CHIPONE),yes)
 DEFINES += MTK_TPD_CHIPONE
 OBJS += \
-	$(LOCAL_DIR)/tpd_chipone_spi.o
+	$(LOCAL_DIR)/tpd_chipone_spi.o \
+	$(LOCAL_DIR)/tpd_focaltech_spi.o
 else
 OBJS += \
 	$(LOCAL_DIR)/tpd_himax.o

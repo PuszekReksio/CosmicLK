@@ -198,6 +198,25 @@ void *get_img_work_buf(const char *name)
 		return NULL;
 }
 
+/*
+ * "fastboot boot": an image already in RAM that the verified boot flow must
+ * use in place of the boot partition's content.
+ */
+static void *override_img;
+static uint32_t override_len;
+
+void set_fastboot_boot_image(void *img, uint32_t len)
+{
+	override_img = img;
+	override_len = len;
+}
+
+void *get_fastboot_boot_image(uint32_t *len)
+{
+	*len = override_len;
+	return override_img;
+}
+
 void free_bootimgs(void)
 {
 	uint32_t i;

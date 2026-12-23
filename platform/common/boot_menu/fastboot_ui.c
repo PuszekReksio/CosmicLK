@@ -9,6 +9,7 @@
 #include <platform/mt_rtc.h>
 #include <platform/mtk_wdt.h>
 #include <platform/timer.h>
+#include <platform/mt_gpt.h>
 #include <dev/udc.h>
 #ifdef MTK_TPD_SUPPORT
 #include <kernel/thread.h>
@@ -18,6 +19,7 @@
 #include "lock_store.h"
 #include "nova_gfx.h"
 #include "nova_input.h"
+#include "nova_cat.h"
 
 extern char sn_buf[];
 extern int get_bat_volt(int times);
@@ -38,6 +40,27 @@ enum { FB_BTN_SYSTEM = 0, FB_BTN_RECOVERY = 1, FB_BTN_POWEROFF = 2, FB_BTN_COUNT
 static int g_ui_shown;
 static int g_ui_usb;
 static int g_w, g_h;
+
+/*
+ * Set while a fastboot command runs.  A tap must never reset the phone in the
+ * middle of a flash, nor between the download/flash pairs of a split image,
+ * so the buttons also stay dead for a moment afterwards.
+ */
+#define FB_IDLE_MS	3000
+static volatile int g_busy;
+static ulong g_idle_since;
+
+void novalk_fastboot_ui_busy(int busy)
+{
+	g_busy = busy;
+	if (!busy)
+		g_idle_since = get_timer(0);
+}
+
+static int fb_touch_blocked(void)
+{
+	return g_busy || (g_idle_since && get_timer(g_idle_since) < FB_IDLE_MS);
+}
 
 static struct fb_info_row g_info[FB_INFO_MAX];
 static int g_info_count;
@@ -210,7 +233,9 @@ static void fb_action(int idx)
 
 	nova_haptic_confirm();
 	udc_stop();
-	mdelay(400);
+	mdelay(100);
+	nova_haptic_stop();
+	mdelay(300);
 
 	if (idx == FB_BTN_SYSTEM) {
 		Set_Clr_RTC_PDN1_bit13(false);
@@ -248,6 +273,13 @@ static int fb_touch_thread(void *arg)
 
 	for (;;) {
 		nova_haptic_service();
+		if (fb_touch_blocked()) {
+			/* the finger has to lift again afterwards */
+			latched = 1;
+			miss = 0;
+			thread_sleep(16);
+			continue;
+		}
 		if (tpd_read(&tx, &ty) == 1) {
 			miss = 0;
 			if (!latched) {
@@ -392,6 +424,43 @@ void novalk_fastboot_ui_show(void)
 #ifdef MTK_TPD_SUPPORT
 	fb_touch_start();
 #endif
+}
+
+/* Easter egg: show the cat for a few seconds, then bring the UI back. */
+void novalk_fastboot_ui_cat(void)
+{
+	int x0, y0, x, y;
+
+	if (!g_ui_shown)
+		return;
+
+	x0 = (g_w - CAT_W * 2) / 2;
+	y0 = (g_h - CAT_H * 2) / 2;
+
+	gfx_fill_rect(0, 0, g_w, g_h, 0x000000);
+	for (y = 0; y < CAT_H; y++) {
+		for (x = 0; x < CAT_W; x++) {
+			u32 p = cat_pix[y * CAT_W + x];
+			u32 r = (p >> 11) << 3;
+			u32 g = ((p >> 5) & 0x3F) << 2;
+			u32 b = (p & 0x1F) << 3;
+
+			gfx_fill_rect(x0 + x * 2, y0 + y * 2, 2, 2,
+				      (r << 16) | (g << 8) | b);
+		}
+	}
+	gfx_draw_text_center(g_w / 2, y0 + CAT_H * 2 + 30, 4, 0xFFFFFF, "meow");
+	gfx_present_full();
+
+	{
+		ulong t0 = get_timer(0);
+
+		while (get_timer(t0) < 5000) {
+			nova_haptic_service();
+			mdelay(20);
+		}
+	}
+	novalk_fastboot_ui_show();
 }
 
 void novalk_fastboot_ui_usb(int online)

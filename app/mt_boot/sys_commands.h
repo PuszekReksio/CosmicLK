@@ -35,6 +35,7 @@
 void cmd_printk_ratelimit(const char *arg, void *data, unsigned sz);
 void cmd_getvar(const char *arg, void *data, unsigned sz);
 void cmd_boot(const char *arg, void *data, unsigned sz);
+void cmd_oem_boot_mode(const char *arg, void *data, unsigned sz);
 void cmd_reboot(const char *arg, void *data, unsigned sz);
 void cmd_reboot_bootloader(const char *arg, void *data, unsigned sz);
 void cmd_reboot_recovery(const char *arg, void *data, unsigned sz);

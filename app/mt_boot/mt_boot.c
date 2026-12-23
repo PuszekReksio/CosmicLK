@@ -73,6 +73,7 @@
 #include <platform/mtk_wdt.h>   // for mtk_wdt_disable()
 #endif
 #include <mt_boot.h>
+#include <boot_menu.h>
 #include <libfdt.h>
 #include <ufdt_overlay.h>       // for ufdt_install_blob(), ufdt_apply_overlay()
 #include <mt_rtc.h>             // for Check_RTC_Recovery_Mode()
@@ -1816,9 +1817,12 @@ int boot_linux_from_storage(void)
 		extern unsigned int borag_lcm_reg_f6;
 		char reg_f6[40];
 
-		snprintf(reg_f6, sizeof(reg_f6), "androidboot.reg0xf6=%u",
-			 borag_lcm_reg_f6);
-		cmdline_append(reg_f6);
+		/* 0 means the other (FT8006S) panel: nothing to pass on. */
+		if (borag_lcm_reg_f6) {
+			snprintf(reg_f6, sizeof(reg_f6),
+				 "androidboot.reg0xf6=%u", borag_lcm_reg_f6);
+			cmdline_append(reg_f6);
+		}
 	}
 #endif
 
@@ -2048,6 +2052,11 @@ void mt_boot_init(const struct app_descriptor *app)
 		g_boot_state = BOOT_STATE_RED;
 #endif
 #endif
+
+	/* recovery and factory keys skip the boot menu, not the lock */
+	if (g_boot_mode == RECOVERY_BOOT || g_boot_mode == FACTORY_BOOT ||
+	    g_boot_mode == ATE_FACTORY_BOOT)
+		novalk_lock_check();
 
 	/* Will not return */
 	boot_linux_from_storage();

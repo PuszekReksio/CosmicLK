@@ -236,10 +236,12 @@ int novalk_consys_probe(char (*lines)[LINE_MAX_CH], int max, int *count)
 		}
 
 		say(&r, "IP ver [+0x10]=%08x (want %08x)", ip, EXPECT_IP_VER);
-		say(&r, "conf id [+0x1c]=%08x", RD(CONN_CONF_ID));
-		say(&r, "HW id=%04x  FW id=%04x", RD(CONN_HW_ID) & 0xffff,
-		    RD(CONN_FW_ID) & 0xffff);
-		say(&r, "mcu[+0x600]=%08x", RD(CONN_VER_ID_0x600));
+		if (alive) {
+			say(&r, "conf id [+0x1c]=%08x", RD(CONN_CONF_ID));
+			say(&r, "HW id=%04x  FW id=%04x",
+			    RD(CONN_HW_ID) & 0xffff, RD(CONN_FW_ID) & 0xffff);
+			say(&r, "mcu[+0x600]=%08x", RD(CONN_VER_ID_0x600));
+		}
 
 		/* 6. put everything back */
 		conn_bus_prot_set(&r);

@@ -743,6 +743,17 @@ static int g2048_has_moves(int b[4][4])
 	return 0;
 }
 
+static void g2048_save(int best)
+{
+	struct novalk_prefs p;
+
+	lockstore_get_prefs(&p);
+	if (best > (int)p.game2048_best && p.game2048_best != 65535) {
+		p.game2048_best = (u16)(best > 65535 ? 65535 : best);
+		lockstore_save_prefs(&p);
+	}
+}
+
 void nova_app_2048(int touch_ok)
 {
 	struct novalk_prefs prefs;
@@ -845,8 +856,10 @@ void nova_app_2048(int touch_ok)
 			int ev = nova_input_poll(&in, &x, &y, &touching);
 			int dir = -1;
 
-			if (util_back(ev, x, y, &back_btn))
+			if (util_back(ev, x, y, &back_btn)) {
+				g2048_save(best);
 				return;
+			}
 
 			if (ev & NEV_SWIPE_UP) dir = 0;
 			else if (ev & NEV_SWIPE_RIGHT) dir = 1;
@@ -877,13 +890,12 @@ void nova_app_2048(int touch_ok)
 					score += gained;
 					if (score > best) {
 						best = score;
-						prefs.game2048_best = (u16)(best > 65535 ? 65535 : best);
-						lockstore_save_prefs(&prefs);
 					}
 					g2048_spawn(b);
 					nova_haptic_tick();
 					if (!g2048_has_moves(b)) {
 						over = 1;
+						g2048_save(best);
 						nova_haptic_error();
 					}
 					break;

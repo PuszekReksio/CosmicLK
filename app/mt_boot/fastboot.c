@@ -480,7 +480,9 @@ again:
 				if ((!cmd->forbidden_when_lock_on) || (0 != get_unlocked_status()))
 #endif
 				{
+					novalk_fastboot_ui_busy(1);
 					cmd->handle((const char*) buffer + cmd->prefix_len, (void*) download_base, download_size);
+					novalk_fastboot_ui_busy(0);
 				}
 				if (fastboot_state == STATE_COMMAND) {
 #ifdef MTK_SECURITY_SW_SUPPORT
@@ -888,7 +890,7 @@ int fastboot_init(void *base, unsigned size)
 	fastboot_register("erase:", cmd_erase_mmc, TRUE, TRUE);
 
 	fastboot_register("oem printk-ratelimit", cmd_printk_ratelimit, TRUE, FALSE);
-	fastboot_register("continue", cmd_continue, FALSE, FALSE);
+	fastboot_register("continue", cmd_continue, TRUE, TRUE);
 	fastboot_register("reboot", cmd_reboot, TRUE, FALSE);
 	fastboot_register("reboot-bootloader", cmd_reboot_bootloader, TRUE, FALSE);
 	fastboot_register("reboot-recovery",cmd_reboot_recovery, TRUE, FALSE);
@@ -932,6 +934,7 @@ int fastboot_init(void *base, unsigned size)
 	fastboot_register("oem lks",fastboot_oem_query_lock_state,TRUE, FALSE);
 	/* allowed when secure boot and unlocked */
 	fastboot_register("boot", cmd_boot, TRUE, TRUE);
+	fastboot_register("oem boot-mode", cmd_oem_boot_mode, TRUE, TRUE);
 	/* command rename */
 	fastboot_register("flashing unlock",fastboot_oem_unlock, TRUE, FALSE);
 	fastboot_register("flashing lock",fastboot_oem_lock, TRUE, FALSE);

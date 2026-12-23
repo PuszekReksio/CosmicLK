@@ -105,14 +105,20 @@ static void save_best(void)
 {
 	struct novalk_prefs p;
 
-	if (score > best) {
+	if (score > best)
 		best = score;
-		lockstore_get_prefs(&p);
-		if (best > (int)p.pacman_best) {
-			p.pacman_best = (u16)(best > 65535 ? 65535 : best);
-			lockstore_save_prefs(&p);
-		}
+	lockstore_get_prefs(&p);
+	if (best > (int)p.pacman_best && p.pacman_best != 65535) {
+		p.pacman_best = (u16)(best > 65535 ? 65535 : best);
+		lockstore_save_prefs(&p);
 	}
+}
+
+/* In play only remember the record; save_best() writes it to flash. */
+static void note_best(void)
+{
+	if (score > best)
+		best = score;
 }
 
 static void reset_entities(void)
@@ -435,7 +441,7 @@ static void step_pacman(int *hud_dirty)
 			*hud_dirty = 1;
 		}
 
-		save_best();
+		note_best();
 	}
 }
 
@@ -574,7 +580,7 @@ static int check_collisions(int *hud_dirty)
 				int pts = 200 << (combo < 3 ? combo : 3);
 				combo++;
 				score += pts;
-				save_best();
+				note_best();
 				g->eaten = 1;
 				g->fright = 0;
 				nova_haptic_confirm();
@@ -716,7 +722,7 @@ restart:
 			if (dots_left <= 0) {
 				level++;
 				score += 200;
-				save_best();
+				note_best();
 				nova_haptic_confirm();
 				load_level();
 				hud_dirty = 1;
@@ -726,6 +732,7 @@ restart:
 				hud_dirty = 1;
 				if (lives <= 0) {
 					over = 1;
+					save_best();
 					lock_until = get_timer(0) + 550;
 				} else {
 					reset_entities();
@@ -749,6 +756,7 @@ restart:
 		mdelay(6);
 	}
 
+	save_best();
 	nova_input_wait_release(touch_ok, 800);
 	gfx_shutdown();
 }

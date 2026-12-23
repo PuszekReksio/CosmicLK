@@ -1,3 +1,4 @@
+#include <boot_menu.h>
 #include <debug.h>
 #include <reg.h>
 #include <string.h>
@@ -97,6 +98,15 @@ static void cmd_oem_novalk_battery(const char *arg, void *data, unsigned sz)
 	fastboot_okay("");
 }
 
+static void cmd_oem_cat(const char *arg, void *data, unsigned sz)
+{
+	fastboot_info(" /\\_/\\");
+	fastboot_info("( o.o )  meow");
+	fastboot_info(" > ^ <");
+	novalk_fastboot_ui_cat();
+	fastboot_okay("");
+}
+
 static void cmd_oem_novalk_backlight(const char *arg, void *data, unsigned sz)
 {
 	char msg[48];
@@ -147,4 +157,5 @@ void fastboot_oem_register(void)
 	fastboot_register("oem battery", cmd_oem_novalk_battery, TRUE, FALSE);
 	fastboot_register("oem backlight", cmd_oem_novalk_backlight, TRUE, FALSE);
 	fastboot_register("oem reboot-menu", cmd_oem_novalk_reboot_menu, TRUE, FALSE);
+	fastboot_register("oem cat", cmd_oem_cat, TRUE, FALSE);
 }

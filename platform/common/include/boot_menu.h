@@ -49,6 +49,10 @@ int novalk_consys_stage4(char (*lines)[46], int max, int *count);
 
 void novalk_fastboot_ui_show(void);
 void novalk_fastboot_ui_usb(int online);
+void novalk_fastboot_ui_cat(void);
+void novalk_fastboot_ui_busy(int busy);
+/* Ask for the PIN/pattern, once per power-on, if a lock is set. */
+void novalk_lock_check(void);
 void novalk_fastboot_ui_cmd(const char *cmd);
 
 #endif /* __BOOT_MENU_H__ */

@@ -42,6 +42,9 @@
 /* Load the stored state.  Never fails hard: on errors protection is off. */
 void lockstore_init(void);
 
+/* 1 when the last lockstore_init() could not read the store. */
+int lockstore_read_failed(void);
+
 /* 1 when a credential is set and protection is active. */
 int lockstore_enabled(void);
 

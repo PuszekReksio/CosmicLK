@@ -8,6 +8,7 @@
 #include <target/cust_tpd.h>
 #ifdef MTK_TPD_CHIPONE
 #include "tpd_chipone.h"
+#include "tpd_focaltech.h"
 #else
 #include "tpd_himax.h"
 #endif
@@ -31,6 +32,13 @@ static char tpd_label[16] = "touch";
 #define TPD_TRANSPORT_I2C	2
 
 static int tpd_transport = TPD_TRANSPORT_NONE;
+
+#ifdef MTK_TPD_CHIPONE
+/* The E22 ships with two TDDI panels; the LCM probe says which one this is. */
+static int tpd_is_focaltech;
+
+extern const char *mt_disp_get_lcm_id(void);
+#endif
 
 #ifndef MTK_TPD_CHIPONE
 /*
@@ -137,7 +145,7 @@ static void tpd_set_name(u32 product_id)
 {
 #ifdef MTK_TPD_CHIPONE
 	(void)product_id;
-	strcpy(tpd_label, "ICNL9911C");
+	strcpy(tpd_label, tpd_is_focaltech ? "FT8006S" : "ICNL9911C");
 	return;
 #else
 	if ((product_id & 0xffffff) == 0x83102d)
@@ -158,16 +166,19 @@ static void tpd_set_name(u32 product_id)
 int tpd_init(void)
 {
 #ifdef MTK_TPD_CHIPONE
+	const char *lcm = mt_disp_get_lcm_id();
 	u32 product_id = 0;
 
 	if (tpd_ready)
 		return 0;
 
 	/*
-	 * Borag (Moto E22): Chipone ICNL9911C on SPI2, reset GPIO174,
-	 * IRQ GPIO0.  There is no I2C touch path on this board.
+	 * Borag (Moto E22): the touch chip is part of the panel, on SPI2
+	 * with reset GPIO174 and IRQ GPIO0.  There is no I2C touch path.
 	 */
-	if (chipone_spi_tpd_probe(&product_id) == 0) {
+	tpd_is_focaltech = lcm && strstr(lcm, "ft8006s");
+	if ((tpd_is_focaltech ? focaltech_spi_tpd_probe(&product_id) :
+				chipone_spi_tpd_probe(&product_id)) == 0) {
 		tpd_transport = TPD_TRANSPORT_SPI;
 		tpd_bus = -1;
 		tpd_product_id = product_id;
@@ -295,7 +306,9 @@ int tpd_read(int *x, int *y)
 	switch (tpd_transport) {
 	case TPD_TRANSPORT_SPI:
 #ifdef MTK_TPD_CHIPONE
-		ret = chipone_spi_tpd_read_event(&px, &py);
+		ret = tpd_is_focaltech ?
+		      focaltech_spi_tpd_read_event(&px, &py) :
+		      chipone_spi_tpd_read_event(&px, &py);
 #else
 		ret = himax_spi_tpd_read_event(&px, &py);
 #endif
