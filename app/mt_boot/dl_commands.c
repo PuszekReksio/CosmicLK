@@ -45,6 +45,7 @@
 #include <platform/mtk_wdt.h>
 #include <platform/mt_rtc.h>
 #include <bootimg.h>
+#include <boot_menu.h>
 #ifdef MTK_GPT_SCHEME_SUPPORT
 #include <platform/partition.h>
 #else
@@ -208,6 +209,8 @@ void* special_heap_alloc(int length)
 static void init_display_xy()
 {
 #if defined(DISPLAY_INFO_ON_LCM)
+	if (novalk_fastboot_ui_active())
+		return;
 	video_clean_screen();
 	video_set_cursor(video_get_rows()/2, 0);
 	//video_set_cursor(1, 0);
@@ -220,17 +223,26 @@ static void display_info(const char* msg)
 	if (msg == 0) {
 		return;
 	}
+	if (novalk_fastboot_ui_active())
+		return;
 	video_printf("%s\n", msg);
+#else
+	(void)msg;
 #endif
 }
 
-void display_progress(const char* msg_prefix, unsigned size, unsigned totle_size)
+void display_progress(const char* msg_prefix, u64 size, u64 totle_size)
 {
 #if defined(DISPLAY_INFO_ON_LCM)
 	unsigned vel = 0;
 	u64 prog = 0;
 	unsigned time = TIME_ELAPSE;
 
+
+	if (novalk_fastboot_ui_active()) {
+		novalk_fastboot_ui_transfer_update(size, totle_size);
+		return;
+	}
 
 	if (msg_prefix == 0) {
 		msg_prefix = "Unknown";
@@ -242,9 +254,13 @@ void display_progress(const char* msg_prefix, unsigned size, unsigned totle_size
 		time /= 1000;
 	}
 	if (totle_size != 0) {
-		prog = (u64)size*100/totle_size;
+		prog = size*100/totle_size;
 	}
 	video_printf("%s > %3d%% Time:%4d s Vel:%3d MB/s             ", msg_prefix, (unsigned)prog, time, vel);
+#else
+	(void)msg_prefix;
+	(void)size;
+	(void)totle_size;
 #endif
 }
 
@@ -253,6 +269,9 @@ static void display_speed_info(const char* msg_prefix, unsigned size)
 #if defined(DISPLAY_INFO_ON_LCM)
 	unsigned vel = 0;
 	unsigned time = TIME_ELAPSE;
+
+	if (novalk_fastboot_ui_active())
+		return;
 
 	if (msg_prefix == 0) {
 		msg_prefix = "Unknown";
@@ -264,18 +283,23 @@ static void display_speed_info(const char* msg_prefix, unsigned size)
 		time /= 1000;
 	}
 	video_printf("\n%s  Time:%d s Vel:%d MB/s \n", msg_prefix, time, vel);
+#else
+	(void)msg_prefix;
+	(void)size;
 #endif
 }
 
 static void fastboot_fail_wrapper(const char* msg)
 {
 	display_info(msg);
+	novalk_fastboot_ui_transfer_end(0, msg);
 	fastboot_fail(msg);
 }
 
 static void fastboot_ok_wrapper(const char* msg, unsigned data_size)
 {
 	display_speed_info(msg, data_size);
+	novalk_fastboot_ui_transfer_end(1, msg);
 	fastboot_okay("");
 }
 void cmd_install_sig(const char *arg, void *data, unsigned sz)
@@ -355,6 +379,7 @@ bool cmd_download_standard(const char *arg, void *data, unsigned sz)
 	if (usb_write(response, strlen(response)) < 0) {
 		return false;
 	}
+	novalk_fastboot_ui_transfer_begin(len);
 	display_info("USB Transferring... ");
 	TIME_START;
 	r = usb_read(download_base, len);
@@ -1702,6 +1727,7 @@ bool cmd_download_ultra(const char *arg, void *data, unsigned sz)
 	if (usb_write(response, strlen(response)) < 0) {
 		return false;
 	}
+	novalk_fastboot_ui_transfer_begin(len);
 	display_info("USB Bulk Transferring... ");
 
 	LOGI("[%s]", partition_name_history);
@@ -1710,7 +1736,7 @@ bool cmd_download_ultra(const char *arg, void *data, unsigned sz)
 	index = partition_get_index(partition_name_history);
 	if (index == INVALID_PTN)
 	{
-		fastboot_fail("This partition doesn't exist");
+		fastboot_fail_wrapper("This partition doesn't exist");
 		return false;
 	}
 
@@ -1718,7 +1744,7 @@ bool cmd_download_ultra(const char *arg, void *data, unsigned sz)
 	part_info.base_addr = partition_get_offset(index);
 	if (part_info.base_addr == (unsigned long long)(-1))
 	{
-		fastboot_fail("partition table doesn't exist");
+		fastboot_fail_wrapper("partition table doesn't exist");
 		return false;
 	}
 

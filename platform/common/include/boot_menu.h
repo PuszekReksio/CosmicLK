@@ -12,7 +12,7 @@
 #define __BOOT_MENU_H__
 
 #define NOVALK_CREDIT_PREFIX	"Developed by "
-#define NOVALK_CREDIT_NAME	"Puszek/Elmendezz"
+#define NOVALK_CREDIT_NAME	"Puszek/elmendezz"
 
 /* CosmicLK user-facing brand strings (the internal nova_ and novalk_
  * symbol names are kept for fork history compatibility). */
@@ -51,6 +51,11 @@ void novalk_fastboot_ui_show(void);
 void novalk_fastboot_ui_usb(int online);
 void novalk_fastboot_ui_cat(void);
 void novalk_fastboot_ui_busy(int busy);
+int  novalk_fastboot_ui_active(void);
+void novalk_fastboot_ui_transfer_begin(unsigned long long total);
+void novalk_fastboot_ui_transfer_update(unsigned long long done,
+					unsigned long long total);
+void novalk_fastboot_ui_transfer_end(int ok, const char *msg);
 /* Ask for the PIN/pattern, once per power-on, if a lock is set. */
 void novalk_lock_check(void);
 void novalk_fastboot_ui_cmd(const char *cmd);

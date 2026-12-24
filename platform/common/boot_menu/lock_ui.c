@@ -42,7 +42,7 @@ static void draw_lock_header(const char *heading, const char *sub,
 
 		memset(&tm, 0, sizeof(tm));
 		rtc_get_time(&tm);
-		if (tm.tm_year >= 2000 && tm.tm_hour < 24 && tm.tm_min < 60) {
+		if (rtc_time_valid(&tm)) {
 			snprintf(clk, sizeof(clk), "%02u:%02u",
 				 (unsigned)tm.tm_hour, (unsigned)tm.tm_min);
 		} else {

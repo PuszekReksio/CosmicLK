@@ -59,7 +59,7 @@ static void cmd_oem_novalk_info(const char *arg, void *data, unsigned sz)
 	(void)sz;
 
 	fastboot_info("CosmicLK 2.0 - Realme C21 (RMX3201)");
-	fastboot_info("Author: Puszek/Elmendezz");
+	fastboot_info("Author: Puszek/elmendezz");
 	snprintf(msg, sizeof(msg), "SoC: MT6765 HW=0x%04X SW=0x%04X",
 		 mt_get_chip_hw_ver(), mt_get_chip_sw_ver());
 	fastboot_info(msg);

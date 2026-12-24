@@ -53,6 +53,11 @@ static U16 RTC_Read(U16 addr)
 	return (U16)rdata;
 }
 
+static U16 RTC_Read_Masked(U16 addr, U16 mask)
+{
+	return RTC_Read(addr) & mask;
+}
+
 static void RTC_Write(U16 addr, U16 data)
 {
 	pwrap_write((U32)addr, (U32)data);
@@ -223,19 +228,19 @@ bool rtc_boot_check(bool can_alarm_boot)
 			U16 irqen, sec, min, hou, dom, mth, yea;
 			unsigned long now_time, time;
 
-			now_sec = RTC_Read(RTC_TC_SEC);
-			now_min = RTC_Read(RTC_TC_MIN);
-			now_hou = RTC_Read(RTC_TC_HOU);
-			now_dom = RTC_Read(RTC_TC_DOM);
-			now_mth = RTC_Read(RTC_TC_MTH);
-			now_yea = RTC_Read(RTC_TC_YEA) + RTC_MIN_YEAR;
-			if (RTC_Read(RTC_TC_SEC) < now_sec) {   /* SEC has carried */
-				now_sec = RTC_Read(RTC_TC_SEC);
-				now_min = RTC_Read(RTC_TC_MIN);
-				now_hou = RTC_Read(RTC_TC_HOU);
-				now_dom = RTC_Read(RTC_TC_DOM);
-				now_mth = RTC_Read(RTC_TC_MTH);
-				now_yea = RTC_Read(RTC_TC_YEA) + RTC_MIN_YEAR;
+			now_sec = RTC_Read_Masked(RTC_TC_SEC, RTC_TC_SEC_MASK);
+			now_min = RTC_Read_Masked(RTC_TC_MIN, RTC_TC_MIN_MASK);
+			now_hou = RTC_Read_Masked(RTC_TC_HOU, RTC_TC_HOU_MASK);
+			now_dom = RTC_Read_Masked(RTC_TC_DOM, RTC_TC_DOM_MASK);
+			now_mth = RTC_Read_Masked(RTC_TC_MTH, RTC_TC_MTH_MASK);
+			now_yea = RTC_Read_Masked(RTC_TC_YEA, RTC_TC_YEA_MASK) + RTC_MIN_YEAR;
+			if (RTC_Read_Masked(RTC_TC_SEC, RTC_TC_SEC_MASK) < now_sec) {   /* SEC has carried */
+				now_sec = RTC_Read_Masked(RTC_TC_SEC, RTC_TC_SEC_MASK);
+				now_min = RTC_Read_Masked(RTC_TC_MIN, RTC_TC_MIN_MASK);
+				now_hou = RTC_Read_Masked(RTC_TC_HOU, RTC_TC_HOU_MASK);
+				now_dom = RTC_Read_Masked(RTC_TC_DOM, RTC_TC_DOM_MASK);
+				now_mth = RTC_Read_Masked(RTC_TC_MTH, RTC_TC_MTH_MASK);
+				now_yea = RTC_Read_Masked(RTC_TC_YEA, RTC_TC_YEA_MASK) + RTC_MIN_YEAR;
 			}
 
 			sec = ((spar0 & RTC_SPAR0_PWRON_SEC_MASK) >> RTC_SPAR0_PWRON_SEC_SHIFT);
@@ -360,7 +365,7 @@ void Set_RTC_Recovery_Mode(bool flag)
 	DBG_RTC_I("Set_RTC_Fastboot_Mode\n");
 }
 
-static void rtc_get_tick(struct rtc_time *tm)
+void rtc_get_raw_time(struct rtc_time *tm)
 {
 	tm->tm_sec = RTC_Read(RTC_TC_SEC);
 	tm->tm_min = RTC_Read(RTC_TC_MIN);
@@ -370,9 +375,20 @@ static void rtc_get_tick(struct rtc_time *tm)
 	tm->tm_year = RTC_Read(RTC_TC_YEA);
 }
 
+static void rtc_get_tick(struct rtc_time *tm)
+{
+	rtc_get_raw_time(tm);
+	tm->tm_sec &= RTC_TC_SEC_MASK;
+	tm->tm_min &= RTC_TC_MIN_MASK;
+	tm->tm_hour &= RTC_TC_HOU_MASK;
+	tm->tm_mday &= RTC_TC_DOM_MASK;
+	tm->tm_mon &= RTC_TC_MTH_MASK;
+	tm->tm_year &= RTC_TC_YEA_MASK;
+}
+
 void rtc_get_time(struct rtc_time *tm) {
 	rtc_get_tick(tm);
-	if (RTC_Read(RTC_TC_SEC) < tm->tm_sec) {	/* SEC has carried */
+	if (RTC_Read_Masked(RTC_TC_SEC, RTC_TC_SEC_MASK) < tm->tm_sec) {	/* SEC has carried */
 		rtc_get_tick(tm);
 	}
 	tm->tm_year += RTC_MIN_YEAR;

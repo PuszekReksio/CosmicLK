@@ -175,24 +175,39 @@ int tpd_init(void)
 	/*
 	 * Borag (Moto E22): the touch chip is part of the panel, on SPI2
 	 * with reset GPIO174 and IRQ GPIO0.  There is no I2C touch path.
+	 * The panel ID usually tells us which TDDI is fitted, but try the
+	 * other transport as a fallback in case the panel probe picked the
+	 * wrong variant.
+	 */
+	/*
+	 * Borag ships with two TDDI variants.  Select the transport from the
+	 * detected LCM ID and do NOT probe the other one first: an unsuccessful
+	 * probe leaves SPI2 in a state that corrupts the first coordinates
+	 * reported by the real controller.
 	 */
 	tpd_is_focaltech = lcm && strstr(lcm, "ft8006s");
-	if ((tpd_is_focaltech ? focaltech_spi_tpd_probe(&product_id) :
-				chipone_spi_tpd_probe(&product_id)) == 0) {
-		tpd_transport = TPD_TRANSPORT_SPI;
-		tpd_bus = -1;
-		tpd_product_id = product_id;
-		tpd_ready = 1;
-		tpd_set_name(tpd_product_id);
-		dprintf(CRITICAL, "tpd: %s ready on spi2 cs0 (id 0x%x)\n",
-			tpd_label, tpd_product_id);
-		return 0;
+	if (tpd_is_focaltech) {
+		if (focaltech_spi_tpd_probe(&product_id) == 0)
+			goto spi_ready;
+	} else {
+		if (chipone_spi_tpd_probe(&product_id) == 0)
+			goto spi_ready;
 	}
 
 	if (g_tpd_diag.err == TPD_ERR_NONE)
 		g_tpd_diag.err = TPD_ERR_NOT_FOUND;
 	dprintf(CRITICAL, "tpd: no touch controller found, keys only\n");
 	return -1;
+
+spi_ready:
+	tpd_transport = TPD_TRANSPORT_SPI;
+	tpd_bus = -1;
+	tpd_product_id = product_id;
+	tpd_ready = 1;
+	tpd_set_name(tpd_product_id);
+	dprintf(CRITICAL, "tpd: %s ready on spi2 cs0 (id 0x%x)\n",
+		tpd_label, tpd_product_id);
+	return 0;
 #else
 	int dt_bus = TPD_I2C_BUS_DEFAULT;
 	int rst_gpio = TPD_RST_GPIO_DEFAULT;
@@ -294,6 +309,58 @@ const char *tpd_name(void)
 	return tpd_label;
 }
 
+/* Apply the board coordinate fixups; also used by the calibration command. */
+void tpd_map_point(int *px, int *py)
+{
+	int x = *px, y = *py;
+
+#if TPD_SWAP_XY
+	{
+		int tmp = x;
+
+		x = y;
+		y = tmp;
+	}
+#endif
+#if TPD_INVERT_X
+	x = TPD_PANEL_WIDTH - 1 - x;
+#endif
+#if TPD_INVERT_Y
+	y = TPD_PANEL_HEIGHT - 1 - y;
+#endif
+/* Optional offset/scale fixups for the Chipone TDDI; currently all
+ * identity (the panel firmware reports native framebuffer coordinates).
+ * FocalTech panels skip these fixups and always report native coordinates. */
+#ifdef MTK_TPD_CHIPONE
+	if (!tpd_is_focaltech) {
+#endif
+#if TPD_X_OFFSET
+		x += TPD_X_OFFSET;
+#endif
+#if TPD_X_WRAP
+		x %= TPD_PANEL_WIDTH;
+		if (x < 0)
+			x += TPD_PANEL_WIDTH;
+#endif
+#if defined(TPD_Y_SCALE_NUM) && defined(TPD_Y_SCALE_DEN)
+		y = (y * TPD_Y_SCALE_NUM) / TPD_Y_SCALE_DEN;
+#endif
+#if TPD_Y_OFFSET
+		y += TPD_Y_OFFSET;
+#endif
+#if TPD_Y_WRAP
+		y %= TPD_PANEL_HEIGHT;
+		if (y < 0)
+			y += TPD_PANEL_HEIGHT;
+#endif
+#ifdef MTK_TPD_CHIPONE
+	}
+#endif
+
+	*px = x;
+	*py = y;
+}
+
 int tpd_read(int *x, int *y)
 {
 	int px = 0, py = 0;
@@ -327,24 +394,26 @@ int tpd_read(int *x, int *y)
 	if (ret <= 0)
 		return ret;
 
-#if TPD_SWAP_XY
-	{
-		int tmp = px;
-
-		px = py;
-		py = tmp;
-	}
-#endif
-#if TPD_INVERT_X
-	px = TPD_PANEL_WIDTH - 1 - px;
-#endif
-#if TPD_INVERT_Y
-	py = TPD_PANEL_HEIGHT - 1 - py;
-#endif
+	tpd_map_point(&px, &py);
 
 	if (px < 0 || px >= TPD_PANEL_WIDTH || py < 0 || py >= TPD_PANEL_HEIGHT) {
 		dprintf(CRITICAL, "tpd: out of range point %d,%d\n", px, py);
 		return 0;
+	}
+
+	/* Track the observed raw coordinate envelope (touch-range mode). */
+	if (g_tpd_diag.min_x == 0 && g_tpd_diag.max_x == 0) {
+		g_tpd_diag.min_x = g_tpd_diag.max_x = g_tpd_diag.raw_x;
+		g_tpd_diag.min_y = g_tpd_diag.max_y = g_tpd_diag.raw_y;
+	} else {
+		if (g_tpd_diag.raw_x < g_tpd_diag.min_x)
+			g_tpd_diag.min_x = g_tpd_diag.raw_x;
+		if (g_tpd_diag.raw_x > g_tpd_diag.max_x)
+			g_tpd_diag.max_x = g_tpd_diag.raw_x;
+		if (g_tpd_diag.raw_y < g_tpd_diag.min_y)
+			g_tpd_diag.min_y = g_tpd_diag.raw_y;
+		if (g_tpd_diag.raw_y > g_tpd_diag.max_y)
+			g_tpd_diag.max_y = g_tpd_diag.raw_y;
 	}
 
 	*x = px;

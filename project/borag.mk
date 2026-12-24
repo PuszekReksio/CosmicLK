@@ -4,7 +4,7 @@
 # recovery ramdisk (first_stage_ramdisk) - i.e. recovery-as-boot.
 # Hardware facts were taken from the Motorola kernel source branch
 # (MotorolaMobilityLLC/kernel-mtk, S-12-release-SOWS) and the stock images:
-#   - panel:  ontim_icnl9911c_hdplus_dsi_vdo_dj (ICNL9911C) or
+#   - panel:  ontim_icnl9911c_hdplus_dsi_vdo_dj / _boe (ICNL9911C) or
 #             ontim_ft8006s_hdplus_dsi_vdo_jz (FT8006S), 720x1600, 90 Hz,
 #             detected at boot
 #   - touch:  in the panel chip, on SPI2, reset GPIO174, IRQ GPIO0
@@ -36,8 +36,9 @@ MTK_CHARGER_INTERFACE := yes
 
 # LCM Configuration
 MTK_LCM_PHYSICAL_ROTATION = 0
-CUSTOM_LK_LCM = "ontim_icnl9911c_hdplus_dsi_vdo_dj ontim_ft8006s_hdplus_dsi_vdo_jz"
+CUSTOM_LK_LCM = "ontim_icnl9911c_hdplus_dsi_vdo_dj ontim_icnl9911c_hdplus_dsi_vdo_boe ontim_ft8006s_hdplus_dsi_vdo_jz"
 DEFINES += ONTIM_ICNL9911C_HDPLUS_DSI_VDO_DJ
+DEFINES += ONTIM_ICNL9911C_HDPLUS_DSI_VDO_BOE
 DEFINES += MTK_ROUND_CORNER_SUPPORT
 
 # Touch (Chipone ICNL9911C on SPI2) support for the boot menu.

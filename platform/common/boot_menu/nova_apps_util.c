@@ -153,13 +153,21 @@ void nova_app_clock(int touch_ok)
 			struct rtc_time tm;
 			ulong ms = acc_ms + (running ? get_timer(t_start) : 0);
 			char line[48], up[20];
-			int i;
+			int i, rtc_ok;
 
 			last_draw = get_timer(0);
 			util_frame_bg("CLOCK", &back_btn, touch_ok);
 
 			memset(&tm, 0, sizeof(tm));
 			rtc_get_time(&tm);
+			rtc_ok = rtc_time_valid(&tm);
+			if (!rtc_ok) {
+				u32 up_s = nova_uptime_s();
+
+				tm.tm_hour = (u16)((up_s / 3600u) % 24u);
+				tm.tm_min = (u16)((up_s / 60u) % 60u);
+				tm.tm_sec = (u16)(up_s % 60u);
+			}
 
 			gfx_draw_glass_panel(&clk_card, 28, 182, 0);
 			draw_analog_dial(clk_card.x + 170, clk_card.y + 230, 134,
@@ -169,9 +177,14 @@ void nova_app_clock(int touch_ok)
 				 (unsigned)tm.tm_hour, (unsigned)tm.tm_min, (unsigned)tm.tm_sec);
 			gfx_draw_text_shadow(clk_card.x + 332, clk_card.y + 126, 3, 0xFFFFFF, line);
 
-			snprintf(line, sizeof(line), "%04u-%02u-%02u",
-				 (unsigned)tm.tm_year, (unsigned)tm.tm_mon, (unsigned)tm.tm_mday);
-			gfx_draw_text(clk_card.x + 332, clk_card.y + 198, 2, t->accent, line);
+			if (rtc_ok)
+				snprintf(line, sizeof(line), "%04u-%02u-%02u",
+					 (unsigned)tm.tm_year, (unsigned)tm.tm_mon,
+					 (unsigned)tm.tm_mday);
+			else
+				snprintf(line, sizeof(line), "RTC OFFLINE");
+			gfx_draw_text(clk_card.x + 332, clk_card.y + 198, 2,
+				      rtc_ok ? t->accent : t->warn, line);
 
 			nova_fmt_hms(up, sizeof(up), nova_uptime_s());
 			snprintf(line, sizeof(line), "UP %s", up);
