@@ -57,6 +57,13 @@ static unsigned g_xfer_final_ms;
 static unsigned g_xfer_final_speed10;
 static char g_xfer_msg[40];
 
+/* Last status-bar clock drawn by the periodic tick. */
+static char g_clock_text[16];
+static int g_clock_text_ok;
+static int g_clock_prefs_id;
+static ulong g_clock_last_check;
+static unsigned g_clock_paints;
+
 /*
  * Set while a fastboot command runs.  A tap must never reset the phone in the
  * middle of a flash, nor between the download/flash pairs of a split image,
@@ -427,6 +434,9 @@ void novalk_fastboot_ui_show(void)
 	int bw, gap = 16;
 
 	g_xfer_state = FB_XFER_IDLE;
+	g_clock_text_ok = 0;
+	g_clock_last_check = 0;
+	g_clock_paints = 0;
 	mt65xx_backlight_on();
 	lockstore_init();
 	lockstore_get_prefs(&prefs);
@@ -602,6 +612,63 @@ void novalk_fastboot_ui_cmd(const char *cmd)
 int novalk_fastboot_ui_active(void)
 {
 	return g_ui_shown;
+}
+
+/*
+ * Refresh the status-bar clock while the fastboot UI is waiting for USB.
+ * Called from the command loop's idle waits (see app/mt_boot/fastboot.c).
+ * The legacy boot path never repaints the status bar, so the clock used to
+ * stay frozen at the minute the mode was entered.  The screen is only
+ * repainted when the rendered time (or the clock preferences) changes.
+ */
+void novalk_fastboot_ui_tick(void)
+{
+	struct rtc_time tm;
+	struct novalk_prefs prefs;
+	char clk[16];
+	ulong now = get_timer(0);
+	int prefs_id;
+
+	if (!g_ui_shown)
+		return;
+	if (g_clock_last_check &&
+	    (unsigned long)(now - g_clock_last_check) < 400u)
+		return;
+	g_clock_last_check = now ? now : 1;
+
+	if (nova_time_local(&tm)) {
+		nova_fmt_clock(clk, sizeof(clk), &tm, 0);
+	} else {
+		u32 up = nova_uptime_s();
+		snprintf(clk, sizeof(clk), "%02u:%02u",
+			 (unsigned)((up / 3600u) % 100u),
+			 (unsigned)((up / 60u) % 60u));
+	}
+
+	lockstore_get_prefs(&prefs);
+	prefs_id = ((int)prefs.tz_offset_min << 1) | (prefs.clock_12h ? 1 : 0);
+
+	if (g_clock_text_ok && prefs_id == g_clock_prefs_id &&
+	    strcmp(clk, g_clock_text) == 0)
+		return;
+
+	snprintf(g_clock_text, sizeof(g_clock_text), "%s", clk);
+	g_clock_prefs_id = prefs_id;
+	g_clock_text_ok = 1;
+
+	gfx_draw_status_bar("FASTBOOT", 0);
+	gfx_present();
+	g_clock_paints++;
+}
+
+unsigned novalk_fastboot_ui_clock_paints(void)
+{
+	return g_clock_paints;
+}
+
+const char *novalk_fastboot_ui_clock_last(void)
+{
+	return g_clock_text_ok ? g_clock_text : "-";
 }
 
 void novalk_fastboot_ui_transfer_begin(u64 total)

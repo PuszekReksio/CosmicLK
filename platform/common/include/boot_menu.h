@@ -56,6 +56,10 @@ void novalk_fastboot_ui_transfer_begin(unsigned long long total);
 void novalk_fastboot_ui_transfer_update(unsigned long long done,
 					unsigned long long total);
 void novalk_fastboot_ui_transfer_end(int ok, const char *msg);
+/* Refresh the status-bar clock while waiting for the next USB command. */
+void novalk_fastboot_ui_tick(void);
+unsigned novalk_fastboot_ui_clock_paints(void);
+const char *novalk_fastboot_ui_clock_last(void);
 /* Ask for the PIN/pattern, once per power-on, if a lock is set. */
 void novalk_lock_check(void);
 void novalk_fastboot_ui_cmd(const char *cmd);

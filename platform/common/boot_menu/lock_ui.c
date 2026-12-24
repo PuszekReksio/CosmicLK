@@ -41,14 +41,13 @@ static void draw_lock_header(const char *heading, const char *sub,
 		char clk[16];
 
 		memset(&tm, 0, sizeof(tm));
-		rtc_get_time(&tm);
-		if (rtc_time_valid(&tm)) {
-			snprintf(clk, sizeof(clk), "%02u:%02u",
-				 (unsigned)tm.tm_hour, (unsigned)tm.tm_min);
+		if (nova_time_local(&tm)) {
+			nova_fmt_clock(clk, sizeof(clk), &tm, 0);
 		} else {
 			u32 up = nova_uptime_s();
 			snprintf(clk, sizeof(clk), "%02u:%02u",
-				 (unsigned)((up / 60u) % 60u), (unsigned)(up % 60u));
+				 (unsigned)((up / 3600u) % 100u),
+				 (unsigned)((up / 60u) % 60u));
 		}
 		gfx_draw_text_shadow((W - gfx_text_width(6, clk)) / 2, y, 6, 0xFFFFFF, clk);
 		y += 110;

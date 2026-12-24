@@ -1643,6 +1643,100 @@ void nova_fmt_size(char *buf, int len, u64 b)
 		snprintf(buf, len, "%u B", (unsigned)b);
 }
 
+int nova_time_local(struct rtc_time *tm)
+{
+	struct novalk_prefs prefs;
+	int off, total, day, mon, year;
+
+	if (!tm)
+		return 0;
+
+	memset(tm, 0, sizeof(*tm));
+	rtc_get_time(tm);
+	if (!rtc_time_valid(tm))
+		return 0;
+
+	lockstore_get_prefs(&prefs);
+	off = (int)prefs.tz_offset_min;
+	total = (int)tm->tm_hour * 60 + (int)tm->tm_min + off;
+	day = (int)tm->tm_mday;
+	mon = (int)tm->tm_mon;
+	year = (int)tm->tm_year;
+
+	while (total < 0) {
+		total += 24 * 60;
+		day--;
+		if (day < 1) {
+			mon--;
+			if (mon < 1) {
+				mon = 12;
+				year--;
+			}
+			day = rtc_days_in_month((unsigned)year, (unsigned)mon);
+		}
+	}
+	while (total >= 24 * 60) {
+		total -= 24 * 60;
+		day++;
+		if (day > rtc_days_in_month((unsigned)year, (unsigned)mon)) {
+			day = 1;
+			mon++;
+			if (mon > 12) {
+				mon = 1;
+				year++;
+			}
+		}
+	}
+
+	tm->tm_hour = (u16)(total / 60);
+	tm->tm_min = (u16)(total % 60);
+	tm->tm_mday = (u16)day;
+	tm->tm_mon = (u16)mon;
+	tm->tm_year = (u16)year;
+	return 1;
+}
+
+void nova_fmt_clock(char *buf, int len, const struct rtc_time *tm, int with_sec)
+{
+	struct novalk_prefs prefs;
+	unsigned h;
+	const char *ampm;
+
+	if (!buf || len <= 0 || !tm)
+		return;
+
+	lockstore_get_prefs(&prefs);
+	h = (unsigned)tm->tm_hour;
+	if (prefs.clock_12h) {
+		ampm = h < 12u ? " AM" : " PM";
+		h %= 12u;
+		if (h == 0u)
+			h = 12u;
+		if (with_sec)
+			snprintf(buf, len, "%u:%02u:%02u%s", h,
+				 (unsigned)tm->tm_min, (unsigned)tm->tm_sec,
+				 ampm);
+		else
+			snprintf(buf, len, "%u:%02u%s", h,
+				 (unsigned)tm->tm_min, ampm);
+	} else if (with_sec) {
+		snprintf(buf, len, "%02u:%02u:%02u", h,
+			 (unsigned)tm->tm_min, (unsigned)tm->tm_sec);
+	} else {
+		snprintf(buf, len, "%02u:%02u", h, (unsigned)tm->tm_min);
+	}
+}
+
+void nova_fmt_tz(char *buf, int len, int off_min)
+{
+	char sign = off_min < 0 ? '-' : '+';
+	int a = off_min < 0 ? -off_min : off_min;
+
+	if (!buf || len <= 0)
+		return;
+	snprintf(buf, len, "UTC%c%02d:%02d", sign, a / 60, a % 60);
+}
+
 void gfx_draw_status_bar(const char *title, int touch_ok)
 {
 	const struct nova_theme *t = gfx_theme();
@@ -1656,20 +1750,18 @@ void gfx_draw_status_bar(const char *title, int touch_ok)
 	gfx_fill_rect(0, 0, g_w, NOVA_STATUS_BAR_H, t->bar_bg);
 	gfx_fill_rect(0, NOVA_STATUS_BAR_H - 1, g_w, 1, t->border);
 
-	memset(&tm, 0, sizeof(tm));
-	rtc_get_time(&tm);
-	if (rtc_time_valid(&tm)) {
-		snprintf(clk, sizeof(clk), "%02u:%02u",
-			 (unsigned)tm.tm_hour, (unsigned)tm.tm_min);
+	if (nova_time_local(&tm)) {
+		nova_fmt_clock(clk, sizeof(clk), &tm, 0);
 	} else {
 		u32 up = nova_uptime_s();
 		snprintf(clk, sizeof(clk), "%02u:%02u",
-			 (unsigned)((up / 60u) % 60u), (unsigned)(up % 60u));
+			 (unsigned)((up / 3600u) % 100u),
+			 (unsigned)((up / 60u) % 60u));
 	}
 	gfx_draw_text(24, 16, 2, t->text, clk);
 
 	if (lockstore_enabled())
-		gfx_fill_circle(122, 32, 6, t->ok);
+		gfx_fill_circle(24 + gfx_text_width(2, clk) + 18, 32, 6, t->ok);
 
 	if (title)
 		gfx_draw_text_center(g_w / 2, 16, 2, t->text_dim, title);

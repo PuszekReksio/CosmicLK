@@ -261,7 +261,17 @@ int usb_read(void *_buf, unsigned len)
 			dprintf(INFO, "usb_read() queue failed\n");
 			goto oops;
 		}
-		event_wait(&txn_done);
+		{
+			status_t ret;
+
+			do {
+				ret = event_wait_timeout(&txn_done, 500);
+				if (ret == ERR_TIMED_OUT)
+					novalk_fastboot_ui_tick();
+			} while (ret == ERR_TIMED_OUT);
+			if (ret < 0)
+				goto oops;
+		}
 
 		if (txn_status < 0) {
 			dprintf(INFO, "usb_read() transaction failed\n");
@@ -509,7 +519,13 @@ again:
 static int fastboot_handler(void *arg)
 {
 	for (;;) {
-		event_wait(&usb_online);
+		status_t ret;
+
+		do {
+			ret = event_wait_timeout(&usb_online, 500);
+			if (ret == ERR_TIMED_OUT)
+				novalk_fastboot_ui_tick();
+		} while (ret == ERR_TIMED_OUT);
 		fastboot_command_loop();
 	}
 	return 0;

@@ -129,16 +129,15 @@ static void draw_hero_widget(void)
 	gfx_draw_glass_panel(&g_hero_r, 34, 156, 0);
 
 	memset(&tm, 0, sizeof(tm));
-	rtc_get_time(&tm);
-	if (rtc_time_valid(&tm)) {
-		snprintf(clk, sizeof(clk), "%02u:%02u",
-			 (unsigned)tm.tm_hour, (unsigned)tm.tm_min);
+	if (nova_time_local(&tm)) {
+		nova_fmt_clock(clk, sizeof(clk), &tm, 0);
 		snprintf(sub, sizeof(sub), "%04u-%02u-%02u  " COSMICLK_DEVICE_SHORT,
 			 (unsigned)tm.tm_year, (unsigned)tm.tm_mon, (unsigned)tm.tm_mday);
 	} else {
 		u32 up = nova_uptime_s();
 		snprintf(clk, sizeof(clk), "%02u:%02u",
-			 (unsigned)((up / 60u) % 60u), (unsigned)(up % 60u));
+			 (unsigned)((up / 3600u) % 100u),
+			 (unsigned)((up / 60u) % 60u));
 		snprintf(sub, sizeof(sub), COSMICLK_DEVICE_SHORT "  -  MT6765");
 	}
 
