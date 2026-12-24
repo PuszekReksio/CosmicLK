@@ -87,10 +87,12 @@ endif
 INCLUDES += -I$(LOCAL_DIR)/include
 INCLUDES += -I$(LOCAL_DIR)/include/target
 INCLUDES += -I$(LOCAL_DIR)/inc
+INCLUDES += -I$(LK_TOP_DIR)/platform/common/boot_menu
 
 OBJS += \
         $(LOCAL_DIR)/init.o \
         $(LOCAL_DIR)/cust_display.o\
         $(LOCAL_DIR)/cust_leds.o\
         $(LOCAL_DIR)/power_off.o\
-        $(LOCAL_DIR)/fastboot_oem_commands.o
+        $(LOCAL_DIR)/fastboot_oem_commands.o \
+        $(LOCAL_DIR)/touch_wizard.o

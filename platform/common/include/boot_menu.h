@@ -12,7 +12,7 @@
 #define __BOOT_MENU_H__
 
 #define NOVALK_CREDIT_PREFIX	"Developed by "
-#define NOVALK_CREDIT_NAME	"Puszek/Elmendezz"
+#define NOVALK_CREDIT_NAME	"Puszek/elmendezz"
 
 /* CosmicLK user-facing brand strings (the internal nova_ and novalk_
  * symbol names are kept for fork history compatibility). */

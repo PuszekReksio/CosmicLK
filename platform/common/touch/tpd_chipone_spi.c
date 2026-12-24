@@ -35,6 +35,7 @@
 #define CTS_INFRA_CG_CLR	((volatile unsigned int *)0x100010A8)
 #define CTS_INFRA_CG_SPI2	(1u << 9)
 
+#define CTS_ADDR_WRITE		0xF0
 #define CTS_ADDR_READ		(0xF0 | 0x01)
 #define CTS_CMD_LEN		7
 #define CTS_CMD_TO_DATA_US	100
@@ -98,7 +99,23 @@ static u16 cts_crc(const u8 *data, u32 len)
 	return (u16)crc;
 }
 
-static int cts_xfer(u32 len)
+/* CRC-16 (poly 0x8005, zero seed) used by the stock TCS command protocol. */
+static u16 cts_crc16(const u8 *data, u32 len)
+{
+	u16 crc = 0;
+	int i;
+
+	while (len--) {
+		crc ^= (u16)*data++ << 8;
+		for (i = 0; i < 8; i++)
+			crc = (crc & 0x8000u) ?
+				(crc << 1) ^ 0x8005u : crc << 1;
+	}
+
+	return crc;
+}
+
+static int cts_xfer_cs(u32 len, int deassert)
 {
 	struct spi_transfer xfer;
 	int ret;
@@ -108,13 +125,20 @@ static int cts_xfer(u32 len)
 	xfer.rx_buf = cts_rx;
 	xfer.len = len;
 	xfer.speed_hz = CTS_SPI_SPEED_HZ;
-	xfer.cs_change = 1;	/* release CS after each frame */
+	/* 0 keeps CS asserted (PAUSE_EN), matching one spi_message with
+	 * two transfers in the stock kernel driver. */
+	xfer.cs_change = deassert ? 1 : 0;
 
 	ret = spi_sync(cts_bus, &xfer);
 	if (ret)
 		DIAG.xfer_errors++;
 
 	return ret;
+}
+
+static int cts_xfer(u32 len)
+{
+	return cts_xfer_cs(len, 1);
 }
 
 static int cts_read(u16 reg, u8 *data, u32 len)
@@ -151,6 +175,41 @@ static int cts_read(u16 reg, u8 *data, u32 len)
 		}
 
 		memcpy(data, cts_rx, len);
+		return 0;
+	}
+
+	return -1;
+}
+
+/* Normal-mode register write (cts_plat_spi_write in the stock kernel):
+ *   F0, reg_lo, reg_hi, len_lo, len_hi, crc32(head)_lo/hi, data..., crc32(data)_lo/hi
+ */
+static int cts_write(u16 reg, const u8 *data, u32 len)
+{
+	u16 crc;
+	int i;
+
+	if (!data || len < 1 || len + 9 > sizeof(cts_tx))
+		return -1;
+
+	for (i = 0; i < CTS_RETRY; i++) {
+		memset(cts_tx, 0, len + 9);
+		cts_tx[0] = CTS_ADDR_WRITE;
+		cts_tx[1] = reg & 0xFF;
+		cts_tx[2] = reg >> 8;
+		cts_tx[3] = len & 0xFF;
+		cts_tx[4] = len >> 8;
+		crc = cts_crc(cts_tx, 5);
+		cts_tx[5] = crc & 0xFF;
+		cts_tx[6] = crc >> 8;
+		memcpy(&cts_tx[7], data, len);
+		crc = cts_crc(data, len);
+		cts_tx[7 + len] = crc & 0xFF;
+		cts_tx[8 + len] = crc >> 8;
+		if (cts_xfer(len + 9))
+			continue;
+
+		udelay(10 * len);
 		return 0;
 	}
 
@@ -299,7 +358,15 @@ static int cts_load_firmware(void)
 		return -1;
 	mdelay(30);
 
+	DIAG.fw_loaded = 1;
 	return 0;
+}
+
+int chipone_spi_tpd_load_firmware(void)
+{
+	if (!cts_ready)
+		return -1;
+	return cts_load_firmware();
 }
 
 int chipone_spi_tpd_probe(u32 *product_id)
@@ -328,20 +395,29 @@ int chipone_spi_tpd_probe(u32 *product_id)
 		}
 	}
 
+	/*
+	 * Stock borag LK never touches SPI2: the ICNL9911C is already running
+	 * factory-calibrated firmware loaded by the preloader/LCM init (which
+	 * pulses LCM_TP_RST_GPIO).  Downloading cts_fw here overwrites that
+	 * calibration and shifts the touch coordinates, so only attach to the
+	 * running controller.  Fall back to firmware download if it is silent.
+	 */
 	for (attempt = 1; attempt <= CTS_RETRY; attempt++) {
 		DIAG.attempts = attempt;
-		if (cts_load_firmware())
-			continue;
 
 		/* an all-zero reply has a valid CRC, so check the content */
 		id[0] = id[1] = ver[0] = ver[1] = 0;
-		cts_read(CTS_REG_CHIP_TYPE, id, sizeof(id));
-		cts_read(CTS_REG_VERSION, ver, sizeof(ver));
-		fwid = ((u32)id[0] << 8) | id[1];
-		dprintf(CRITICAL, "tpd: icnl9911c id %04x fw %02x%02x\n",
-			fwid, ver[1], ver[0]);
-		if (fwid || ver[0] || ver[1])
-			break;
+		if (!cts_read(CTS_REG_CHIP_TYPE, id, sizeof(id)) &&
+		    !cts_read(CTS_REG_VERSION, ver, sizeof(ver))) {
+			fwid = ((u32)id[0] << 8) | id[1];
+			if (fwid || ver[0] || ver[1]) {
+				dprintf(CRITICAL,
+					"tpd: icnl9911c attached id %04x fw %02x%02x\n",
+					fwid, ver[1], ver[0]);
+				break;
+			}
+		}
+		cts_load_firmware();
 	}
 
 	DIAG.id = fwid;
@@ -358,6 +434,131 @@ int chipone_spi_tpd_probe(u32 *product_id)
 		*product_id = fwid;
 
 	return 0;
+}
+
+int chipone_spi_tpd_dump_raw(u8 *buf, u32 len)
+{
+	if (!cts_ready || !buf || len > 200)
+		return -1;
+	return cts_read(CTS_REG_TOUCH_INFO, buf, len);
+}
+
+int chipone_spi_tpd_reg_read(u16 reg, u8 *buf, u32 len)
+{
+	if (!cts_ready || !buf || len > 200)
+		return -1;
+	return cts_read(reg, buf, len);
+}
+
+int chipone_spi_tpd_reg_write(u16 reg, const u8 *buf, u32 len)
+{
+	if (!cts_ready || !buf || len < 1 || len > 128)
+		return -1;
+	return cts_write(reg, buf, len);
+}
+
+static u8 tcs_last_ecode;
+static u16 tcs_last_cmd;
+static u16 tcs_last_crc_recv;
+static u16 tcs_last_crc_calc;
+
+void chipone_spi_tpd_tcs_status(u8 *ecode, u16 *cmd_recv,
+				u16 *crc_recv, u16 *crc_calc)
+{
+	*ecode = tcs_last_ecode;
+	*cmd_recv = tcs_last_cmd;
+	*crc_recv = tcs_last_crc_recv;
+	*crc_calc = tcs_last_crc_calc;
+}
+
+static int cts_xfer_rx(u32 len, int deassert)
+{
+	struct spi_transfer xfer;
+
+	memset(cts_tx, 0, len > sizeof(cts_tx) ? sizeof(cts_tx) : len);
+	memset(&xfer, 0, sizeof(xfer));
+	xfer.tx_buf = cts_tx;
+	xfer.rx_buf = cts_rx;
+	xfer.len = len;
+	xfer.speed_hz = CTS_SPI_SPEED_HZ;
+	xfer.cs_change = deassert ? 1 : 0;
+
+	if (spi_sync(cts_bus, &xfer)) {
+		DIAG.xfer_errors++;
+		return -1;
+	}
+	return 0;
+}
+
+/*
+ * Stock TCS command framing (cts_tcs_spi_read / cts_tcs_spi_read_1_cs):
+ *   7-byte head: F1, cmd_lo, cmd_hi, len_lo, len_hi, crc16_lo, crc16_hi
+ *   one_cs : single transfer of max(7, len); crc16 at rx[len-2..len-1]
+ *   two_cs : head, 100 us, pure rx of len + 5 (ecode, cmd, crc16)
+ */
+int chipone_spi_tpd_tcs_read(u16 cmd, u8 *data, u32 len, int one_cs)
+{
+	u16 crc;
+	u32 rxlen;
+	int i;
+
+	if (!cts_ready || !data || len < 1 || (one_cs && len < 3) ||
+	    len + 5 > sizeof(cts_tx))
+		return -1;
+
+	for (i = 0; i < CTS_RETRY; i++) {
+		rxlen = one_cs ? (len > CTS_CMD_LEN ? len : CTS_CMD_LEN) : len + 5;
+		memset(cts_tx, 0, rxlen);
+		/* Stock cts_tcs_spi_read_pack() clears the TCS write bit (0x2000). */
+		cmd &= ~0x2000u;
+		cts_tx[0] = CTS_ADDR_READ;
+		cts_tx[1] = cmd & 0xFF;
+		cts_tx[2] = cmd >> 8;
+		cts_tx[3] = len & 0xFF;
+		cts_tx[4] = len >> 8;
+		crc = cts_crc16(cts_tx, 5);
+		cts_tx[5] = crc & 0xFF;
+		cts_tx[6] = crc >> 8;
+
+		if (one_cs) {
+			if (cts_xfer(rxlen))
+				continue;
+			tcs_last_ecode = cts_rx[rxlen - 5];
+			tcs_last_cmd = (u16)(cts_rx[rxlen - 4] |
+					     (cts_rx[rxlen - 3] << 8));
+			tcs_last_crc_calc = cts_crc16(cts_rx, rxlen - 2);
+			tcs_last_crc_recv = (u16)(cts_rx[rxlen - 2] |
+						  (cts_rx[rxlen - 1] << 8));
+			if (tcs_last_crc_recv != tcs_last_crc_calc) {
+				DIAG.bad_frames++;
+				continue;
+			}
+		} else {
+			/* Keep CS low between the command head and the pure RX
+			 * frame (stock cts_tcs_spi_xtrans sends both transfers
+			 * inside one spi_message). */
+			if (cts_xfer_cs(CTS_CMD_LEN, 0))
+				continue;
+			udelay(CTS_CMD_TO_DATA_US);
+			if (cts_xfer_rx(rxlen, 1))
+				continue;
+			tcs_last_ecode = cts_rx[rxlen - 5];
+			tcs_last_cmd = (u16)(cts_rx[rxlen - 4] |
+					     (cts_rx[rxlen - 3] << 8));
+			tcs_last_crc_calc = cts_crc16(cts_rx, rxlen - 2);
+			tcs_last_crc_recv = (u16)(cts_rx[rxlen - 2] |
+						  (cts_rx[rxlen - 1] << 8));
+			if (tcs_last_crc_recv != tcs_last_crc_calc) {
+				DIAG.bad_frames++;
+				continue;
+			}
+		}
+
+		memcpy(data, cts_rx, len);
+		return 0;
+	}
+
+	return -1;
 }
 
 int chipone_spi_tpd_read_event(int *x, int *y)

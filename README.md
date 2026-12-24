@@ -2,7 +2,7 @@
 
 **CosmicLK** is a custom MediaTek **Little Kernel (LK)** bootloader environment, forked from NovaLK, built around an anti-aliased 32-bit true-color graphics compositor, unified touch/haptics input stack, persistent flash settings, and a smartphone-style **CosmicOS** launcher running directly in bootloader space — wrapped in a deep-space cosmic theme of starfields, nebulae, a ringed planet and comets.
 
-> **Credits:** Huge thanks to the original developer of **NovaLK** for creating this awesome base project. CosmicLK is developed by Puszek/Elmendezz.
+> **Credits:** Huge thanks to the original developer of **NovaLK** for creating this awesome base project. CosmicLK is developed by Puszek/elmendezz.
 
 ### Roadmap
 
@@ -26,18 +26,39 @@
 |:---|:---|
 | **Device** | Motorola Moto E22 (XT2239 / `borag`, MT6765) |
 | **SoC / PMIC** | MediaTek MT6765 (Helio G37) / MT6357, MT6370 charger |
-| **Display** | `ontim_icnl9911c_hdplus_dsi_vdo_dj` (ICNL9911C, 720x1600, 4 lanes, 90 Hz) |
+| **Display** | `ontim_icnl9911c_hdplus_dsi_vdo_dj` (ICNL9911C) or `ontim_ft8006s_hdplus_dsi_vdo_jz` (FocalTech FT8006S-AN), 720x1600, 4 lanes, 90 Hz, auto-detected |
 | **Display bias** | NT50358A on I2C6 (0x3E), ENP GPIO172, ENN GPIO173 |
-| **Touchscreen** | Chipone ICNL9911C on SPI2 (4 MHz, mode 0), reset GPIO174, IRQ GPIO0 |
+| **Touchscreen** | Chipone ICNL9911C or FocalTech FT8006S-AN on SPI2 (4 MHz, mode 0), reset GPIO174, IRQ GPIO0; firmware uploaded to chip RAM |
 | **Boot layout** | A/B recovery-as-boot (`first_stage_ramdisk`), single-entry DTBO (`id = 0`) |
 
 The original Realme C21 (RMX3201 / `rmx2180`) port is preserved as a second build target (`make rmx2180`); its OPPO-specific behaviour is gated behind the `C21_OPLUS_FIXUPS` define.
 
 ## Building
 
+On Ubuntu / WSL:
+
 ```sh
-make borag    TOOLCHAIN_PREFIX=path/to/arm-linux-androideabi-
-make rmx2180 TOOLCHAIN_PREFIX=path/to/arm-linux-androideabi-
+./scripts/setup_wsl_env.sh   # installs host deps + AOSP arm-linux-androideabi-4.9
+./scripts/build_borag.sh     # builds borag (or: make borag TOOLCHAIN_PREFIX=~/gcc-toolchain/bin/arm-linux-androideabi-)
+make rmx2180 TOOLCHAIN_PREFIX=~/gcc-toolchain/bin/arm-linux-androideabi-
 ```
 
 Outputs land in `build-borag/` (`lk.img`, `lk-bin.img`, `lk-verified.img`, `lk-dtb.img`) and `build-rmx2180/`.
+
+### FocalTech FT8006S bring-up
+
+`borag` ships with two TDDI panel/touch variants. LK detects the panel by its
+LCM ID, then probes the matching SPI2 touch transport; if the panel ID is
+wrong it falls back to trying the other touch transport. The FT8006S-AN has no
+flash, so `platform/common/touch/tpd_focaltech_spi.c` uploads the vendor
+PRAM/DRAM image (`tpd_focaltech_fw.h`) through the boot ROM and polls register
+`0x01` for touch points.
+
+For bring-up, enable on-screen diagnostics in `project/borag.mk`:
+
+```
+DEFINES += NOVALK_TOUCH_DIAG=1
+```
+
+and check the touch diagnostic screen (stage, error code, raw ID, ECC, frame
+counters) or UART logs prefixed `tpd:`.

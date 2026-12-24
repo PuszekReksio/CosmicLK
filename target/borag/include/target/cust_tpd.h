@@ -19,9 +19,11 @@
  *   tpd-resolution = <720 1600>
  *   tpd-max-touch-num = <10>
  *
- * The controller has no flash, so LK uploads its firmware to RAM before
- * reading touch reports.  The transport is implemented in
- * platform/common/touch/tpd_chipone_spi.c.
+ * The controller has no flash.  On a normal boot it already runs the
+ * calibrated firmware loaded by the preloader/LCM init (which pulses
+ * LCM_TP_RST_GPIO), so LK attaches to it without uploading anything;
+ * uploading a firmware image here would overwrite that calibration.
+ * The transport is implemented in platform/common/touch/tpd_chipone_spi.c.
  */
 
 #define TPD_PANEL_WIDTH       720
@@ -36,5 +38,21 @@
 #define TPD_SWAP_XY           0
 #define TPD_INVERT_X          0
 #define TPD_INVERT_Y          0
+
+/*
+ * No coordinate offset is needed when the ICNL9911C runs its factory
+ * calibrated firmware: raw X and Y match the 720x1600 framebuffer.
+ * Uploading a mismatched firmware image to SRAM shifted Y cyclically by
+ * -294 px, which led to an earlier +294 workaround; with the correct
+ * firmware running that workaround only shifts valid touches off target.
+ * FocalTech panels report native coordinates as well.
+ * Recalibrate with `fastboot oem touch-wizard`.
+ */
+#define TPD_X_OFFSET          0
+#define TPD_X_WRAP            1
+#define TPD_Y_SCALE_NUM       1
+#define TPD_Y_SCALE_DEN       1
+#define TPD_Y_OFFSET          0
+#define TPD_Y_WRAP            1
 
 #endif /* __CUST_TPD_H__ */

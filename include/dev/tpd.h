@@ -32,6 +32,9 @@ int tpd_read(int *x, int *y);
 /* Human readable controller name for logs, e.g. "HX83102D". */
 const char *tpd_name(void);
 
+/* Apply board coordinate fixups to a raw (x, y) point in place. */
+void tpd_map_point(int *x, int *y);
+
 /* ------------------------------------------------------------------ */
 /* Diagnostics (shown on screen by the boot menu, no UART needed)     */
 /* ------------------------------------------------------------------ */
@@ -81,6 +84,7 @@ struct tpd_diag {
 	int reload_dis_ok;	/* flash reload disable read back correctly */
 	int handshake_ok;	/* firmware answered 0xEC 0x01 */
 	int attempts;		/* full bring-up attempts */
+	int fw_loaded;		/* 1 if LK downloaded firmware into the chip */
 
 	/* runtime */
 	int int_level;		/* IRQ line (GPIO0), 0 = controller has data */
@@ -92,6 +96,8 @@ struct tpd_diag {
 	u32 xfer_errors;
 	int rx_flips;		/* DMA <-> FIFO event read switches */
 	int raw_x, raw_y;	/* last point as reported by the chip */
+	int min_x, max_x;	/* observed raw coordinate range */
+	int min_y, max_y;
 	int x, y;		/* last point after mapping */
 	u8  last_cnt;		/* last point-count byte (0xff = none) */
 };

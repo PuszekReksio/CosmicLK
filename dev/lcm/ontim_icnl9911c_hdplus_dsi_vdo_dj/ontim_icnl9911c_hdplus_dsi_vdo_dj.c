@@ -69,6 +69,10 @@ struct LCM_setting_table {
  */
 unsigned int borag_lcm_reg_f6;
 
+/* Raw panel IDs seen when this driver's compare_id() probed the panel. */
+unsigned int borag_lcm_probe_dj_id1;
+unsigned int borag_lcm_probe_dj_id3;
+
 static struct LCM_setting_table unlock_setting[] = {
 	{0xF0, 3, {0x5A, 0x59} },
 	{0xF1, 3, {0xA5, 0xA6} },
@@ -333,6 +337,9 @@ static unsigned int lcm_compare_id(void)
 	id1 = buffer[0];
 
 	LCM_LOGI("%s: id1 = 0x%02x, id3 = 0x%02x\n", __func__, id1, id3);
+
+	borag_lcm_probe_dj_id1 = id1;
+	borag_lcm_probe_dj_id3 = id3;
 
 	return id1 == MP_LCM_ID1 && id3 == MP_LCM_ID3;
 }
