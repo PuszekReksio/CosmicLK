@@ -94,6 +94,35 @@ static void cmd_oem_novalk_info(const char *arg, void *data, unsigned sz)
 	fastboot_okay("");
 }
 
+static void cmd_oem_rtc_info(const char *arg, void *data, unsigned sz)
+{
+	struct rtc_time raw, tm;
+	char msg[60];
+
+	(void)arg;
+	(void)data;
+	(void)sz;
+
+	memset(&raw, 0, sizeof(raw));
+	memset(&tm, 0, sizeof(tm));
+	rtc_get_raw_time(&raw);
+	rtc_get_time(&tm);
+
+	snprintf(msg, sizeof(msg), "RTC raw: sec=%04X min=%04X hou=%04X dom=%04X",
+		 (unsigned)raw.tm_sec, (unsigned)raw.tm_min,
+		 (unsigned)raw.tm_hour, (unsigned)raw.tm_mday);
+	fastboot_info(msg);
+	snprintf(msg, sizeof(msg), "RTC raw: mth=%04X yea=%04X",
+		 (unsigned)raw.tm_mon, (unsigned)raw.tm_year);
+	fastboot_info(msg);
+	snprintf(msg, sizeof(msg), "RTC %04u-%02u-%02u %02u:%02u:%02u valid=%u",
+		 (unsigned)tm.tm_year, (unsigned)tm.tm_mon, (unsigned)tm.tm_mday,
+		 (unsigned)tm.tm_hour, (unsigned)tm.tm_min, (unsigned)tm.tm_sec,
+		 rtc_time_valid(&tm) ? 1u : 0u);
+	fastboot_info(msg);
+	fastboot_okay("");
+}
+
 static void cmd_oem_novalk_battery(const char *arg, void *data, unsigned sz)
 {
 	char msg[60];
@@ -636,6 +665,7 @@ void fastboot_oem_register(void)
 	fastboot_register("oem cosmic-info", cmd_oem_novalk_info, TRUE, FALSE);
 	fastboot_register("oem novalk-info", cmd_oem_novalk_info, TRUE, FALSE);
 	fastboot_register("oem battery", cmd_oem_novalk_battery, TRUE, FALSE);
+	fastboot_register("oem rtc-info", cmd_oem_rtc_info, TRUE, FALSE);
 	fastboot_register("oem backlight", cmd_oem_novalk_backlight, TRUE, FALSE);
 	fastboot_register("oem reboot-menu", cmd_oem_novalk_reboot_menu, TRUE, FALSE);
 #ifdef MTK_TPD_SUPPORT

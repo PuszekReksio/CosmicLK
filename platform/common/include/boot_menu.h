@@ -51,6 +51,11 @@ void novalk_fastboot_ui_show(void);
 void novalk_fastboot_ui_usb(int online);
 void novalk_fastboot_ui_cat(void);
 void novalk_fastboot_ui_busy(int busy);
+int  novalk_fastboot_ui_active(void);
+void novalk_fastboot_ui_transfer_begin(unsigned long long total);
+void novalk_fastboot_ui_transfer_update(unsigned long long done,
+					unsigned long long total);
+void novalk_fastboot_ui_transfer_end(int ok, const char *msg);
 /* Ask for the PIN/pattern, once per power-on, if a lock is set. */
 void novalk_lock_check(void);
 void novalk_fastboot_ui_cmd(const char *cmd);

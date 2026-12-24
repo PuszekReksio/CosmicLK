@@ -177,10 +177,14 @@ static void info_draw_all(struct nova_rect *back_btn, int touch_ok)
 	memset(&tm, 0, sizeof(tm));
 	rtc_get_time(&tm);
 	gfx_draw_text(c3.x + 24, y, 2, t->text_dim, "RTC CLOCK");
-	snprintf(buf, sizeof(buf), "%04u-%02u-%02u %02u:%02u:%02u",
-		 (unsigned)tm.tm_year, (unsigned)tm.tm_mon, (unsigned)tm.tm_mday,
-		 (unsigned)tm.tm_hour, (unsigned)tm.tm_min, (unsigned)tm.tm_sec);
-	gfx_draw_text_right(c3.x + c3.w - 24, y, 2, t->accent, buf);
+	if (rtc_time_valid(&tm)) {
+		snprintf(buf, sizeof(buf), "%04u-%02u-%02u %02u:%02u:%02u",
+			 (unsigned)tm.tm_year, (unsigned)tm.tm_mon, (unsigned)tm.tm_mday,
+			 (unsigned)tm.tm_hour, (unsigned)tm.tm_min, (unsigned)tm.tm_sec);
+		gfx_draw_text_right(c3.x + c3.w - 24, y, 2, t->accent, buf);
+	} else {
+		gfx_draw_text_right(c3.x + c3.w - 24, y, 2, t->danger, "OFFLINE");
+	}
 }
 
 void nova_app_info(int touch_ok)

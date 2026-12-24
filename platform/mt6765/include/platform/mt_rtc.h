@@ -41,7 +41,8 @@
 /* we map HW YEA 0 (2000) to 1968 not 1970 because 2000 is the leap year */
 #define RTC_MIN_YEAR        1968
 #define RTC_NUM_YEARS       128
-//#define RTC_MAX_YEAR      (RTC_MIN_YEAR + RTC_NUM_YEARS - 1)
+#define RTC_MAX_YEAR        (RTC_MIN_YEAR + RTC_NUM_YEARS - 1)
+#define RTC_MIN_VALID_YEAR  2000
 
 struct rtc_time {
 	U16 tm_sec;
@@ -52,6 +53,39 @@ struct rtc_time {
 	U16 tm_year;
 };
 
+static inline int rtc_days_in_month(unsigned year, unsigned mon)
+{
+	switch (mon) {
+	case 1: case 3: case 5: case 7: case 8: case 10: case 12:
+		return 31;
+	case 4: case 6: case 9: case 11:
+		return 30;
+	case 2:
+		if ((year % 4u) == 0u &&
+		    ((year % 100u) != 0u || (year % 400u) == 0u))
+			return 29;
+		return 28;
+	default:
+		return 0;
+	}
+}
+
+static inline bool rtc_time_valid(const struct rtc_time *tm)
+{
+	if (!tm)
+		return false;
+	if (tm->tm_year < RTC_MIN_VALID_YEAR || tm->tm_year > RTC_MAX_YEAR)
+		return false;
+	if (tm->tm_mon < 1 || tm->tm_mon > 12)
+		return false;
+	if (tm->tm_mday < 1 ||
+	    tm->tm_mday > (U16)rtc_days_in_month(tm->tm_year, tm->tm_mon))
+		return false;
+	if (tm->tm_hour >= 24 || tm->tm_min >= 60 || tm->tm_sec >= 60)
+		return false;
+	return true;
+}
+
 extern void rtc_writeif_unlock(void);
 extern void rtc_writeif_lock(void);
 extern void rtc_bbpu_power_down(void);
@@ -61,6 +95,7 @@ extern void Set_Clr_RTC_PDN1_bit13(bool flag);
 extern bool Check_RTC_PDN1_bit13(void);
 extern bool Check_RTC_Recovery_Mode(void);
 extern void Set_RTC_Recovery_Mode(bool flag);
+extern void rtc_get_raw_time(struct rtc_time *tm);
 extern void rtc_get_time(struct rtc_time *tm);
 
 #endif /* __MT_RTC_H__ */
