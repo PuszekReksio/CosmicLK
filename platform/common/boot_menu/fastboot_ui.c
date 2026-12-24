@@ -63,6 +63,8 @@ static int g_clock_text_ok;
 static int g_clock_prefs_id;
 static ulong g_clock_last_check;
 static unsigned g_clock_paints;
+static unsigned g_xfer_paints;
+static unsigned g_xfer_events;
 
 /*
  * Set while a fastboot command runs.  A tap must never reset the phone in the
@@ -231,6 +233,23 @@ static void fb_fmt_time(char *buf, int len, unsigned ms)
 	unsigned tenths = (ms + 50u) / 100u;
 
 	snprintf(buf, len, "%u.%u s", tenths / 10u, tenths % 10u);
+}
+
+static void fb_log_add(const char *line)
+{
+	int i;
+
+	if (!line || !line[0])
+		return;
+
+	if (g_cmd_count < FB_LOG_MAX) {
+		snprintf(g_cmd_log[g_cmd_count], sizeof(g_cmd_log[0]), "%s", line);
+		g_cmd_count++;
+	} else {
+		for (i = 0; i < FB_LOG_MAX - 1; i++)
+			memcpy(g_cmd_log[i], g_cmd_log[i + 1], sizeof(g_cmd_log[0]));
+		snprintf(g_cmd_log[FB_LOG_MAX - 1], sizeof(g_cmd_log[0]), "%s", line);
+	}
 }
 
 static void fb_paint_console(void)
@@ -437,6 +456,8 @@ void novalk_fastboot_ui_show(void)
 	g_clock_text_ok = 0;
 	g_clock_last_check = 0;
 	g_clock_paints = 0;
+	g_xfer_paints = 0;
+	g_xfer_events = 0;
 	mt65xx_backlight_on();
 	lockstore_init();
 	lockstore_get_prefs(&prefs);
@@ -586,19 +607,10 @@ void novalk_fastboot_ui_usb(int online)
 
 void novalk_fastboot_ui_cmd(const char *cmd)
 {
-	int i;
-
 	if (!cmd || !cmd[0])
 		return;
 
-	if (g_cmd_count < FB_LOG_MAX) {
-		snprintf(g_cmd_log[g_cmd_count], sizeof(g_cmd_log[0]), "%s", cmd);
-		g_cmd_count++;
-	} else {
-		for (i = 0; i < FB_LOG_MAX - 1; i++)
-			memcpy(g_cmd_log[i], g_cmd_log[i + 1], sizeof(g_cmd_log[0]));
-		snprintf(g_cmd_log[FB_LOG_MAX - 1], sizeof(g_cmd_log[0]), "%s", cmd);
-	}
+	fb_log_add(cmd);
 
 	g_xfer_state = FB_XFER_IDLE;
 
@@ -673,6 +685,8 @@ const char *novalk_fastboot_ui_clock_last(void)
 
 void novalk_fastboot_ui_transfer_begin(u64 total)
 {
+	char mb[24], line[44];
+
 	if (!g_ui_shown)
 		return;
 
@@ -685,14 +699,47 @@ void novalk_fastboot_ui_transfer_begin(u64 total)
 	g_xfer_final_speed10 = 0;
 	g_xfer_msg[0] = '\0';
 
+	fb_fmt_mb(mb, sizeof(mb), total);
+	snprintf(line, sizeof(line), "Transferring %s", mb);
+	fb_log_add(line);
+	g_xfer_events++;
+
 	fb_paint_console();
 	gfx_present();
+	g_xfer_paints++;
+}
+
+static int fb_xfer_can_paint(void)
+{
+	ulong now = get_timer(0);
+
+	if (g_xfer_last_paint && (now - g_xfer_last_paint) < 80u)
+		return 0;
+	g_xfer_last_paint = now ? now : 1u;
+	return 1;
+}
+
+void novalk_fastboot_ui_transfer_advance(u64 bytes)
+{
+	if (!g_ui_shown || g_xfer_state != FB_XFER_ACTIVE)
+		return;
+
+	if (bytes) {
+		g_xfer_done += bytes;
+		if (g_xfer_total && g_xfer_done > g_xfer_total)
+			g_xfer_done = g_xfer_total;
+	}
+
+	if (!fb_xfer_can_paint())
+		return;
+
+	fb_paint_console();
+	gfx_present();
+	g_xfer_paints++;
 }
 
 void novalk_fastboot_ui_transfer_update(u64 done, u64 total)
 {
-	ulong now;
-
 	if (!g_ui_shown || g_xfer_state != FB_XFER_ACTIVE)
 		return;
 
@@ -702,18 +749,17 @@ void novalk_fastboot_ui_transfer_update(u64 done, u64 total)
 		done = g_xfer_total;
 	g_xfer_done = done;
 
-	now = get_timer(0);
-	if (g_xfer_total && g_xfer_done < g_xfer_total &&
-	    g_xfer_last_paint && (now - g_xfer_last_paint) < 80u)
+	if (!fb_xfer_can_paint())
 		return;
-	g_xfer_last_paint = now ? now : 1u;
 
 	fb_paint_console();
 	gfx_present();
+	g_xfer_paints++;
 }
 
 void novalk_fastboot_ui_transfer_end(int ok, const char *msg)
 {
+	char mb[24], line[44];
 	ulong now;
 	unsigned elapsed;
 
@@ -733,6 +779,25 @@ void novalk_fastboot_ui_transfer_end(int ok, const char *msg)
 			    msg, (int)strlen(msg));
 	g_xfer_state = ok ? FB_XFER_DONE : FB_XFER_FAILED;
 
+	fb_fmt_mb(mb, sizeof(mb), g_xfer_done);
+	if (ok)
+		snprintf(line, sizeof(line), "Transfer complete %s", mb);
+	else
+		snprintf(line, sizeof(line), "Transfer failed %s", mb);
+	fb_log_add(line);
+	g_xfer_events++;
+
 	fb_paint_console();
 	gfx_present_full();
+	g_xfer_paints++;
+}
+
+unsigned novalk_fastboot_ui_transfer_paints(void)
+{
+	return g_xfer_paints;
+}
+
+unsigned novalk_fastboot_ui_transfer_events(void)
+{
+	return g_xfer_events;
 }

@@ -144,6 +144,10 @@ static void cmd_oem_rtc_info(const char *arg, void *data, unsigned sz)
 		 novalk_fastboot_ui_clock_paints(),
 		 novalk_fastboot_ui_clock_last());
 	fastboot_info(msg);
+	snprintf(msg, sizeof(msg), "UI xfer: draws=%u events=%u",
+		 novalk_fastboot_ui_transfer_paints(),
+		 novalk_fastboot_ui_transfer_events());
+	fastboot_info(msg);
 	fastboot_okay("");
 }
 

@@ -281,6 +281,7 @@ int usb_read(void *_buf, unsigned len)
 		count += req->length;
 		buf += req->length;
 		len -= req->length;
+		novalk_fastboot_ui_transfer_advance(req->length);
 
 		/* short transfer? */
 		if (req->length != xfer) break;
