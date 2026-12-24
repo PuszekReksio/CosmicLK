@@ -125,4 +125,9 @@ u32  nova_uptime_s(void);
 void nova_fmt_hms(char *buf, int len, u32 s);
 void nova_fmt_size(char *buf, int len, u64 b);
 
+struct rtc_time;
+int  nova_time_local(struct rtc_time *tm);
+void nova_fmt_clock(char *buf, int len, const struct rtc_time *tm, int with_sec);
+void nova_fmt_tz(char *buf, int len, int off_min);
+
 #endif

@@ -24,7 +24,8 @@ extern int partition_get_index_by_name(const char *part_name);
 
 #define REC_MAGIC		0x4b4c564e	/* "NVLK" */
 #define REC_VERSION		1
-#define PREFS_MAGIC		0x50524631	/* "PRF1" */
+#define PREFS_MAGIC		0x50524632	/* "PRF2" */
+#define PREFS_MAGIC_V1		0x50524631	/* "PRF1" */
 #define KDF_ROUNDS		4096
 
 struct lock_rec {
@@ -78,6 +79,10 @@ static void prefs_set_defaults(struct novalk_prefs *p)
 	p->snake_walls = 0;
 	p->snake_best = 0;
 	p->game2048_best = 0;
+	p->pacman_best = 0;
+	p->clock_12h = 0;
+	p->rsvd0 = 0;
+	p->tz_offset_min = NOVALK_TZ_DEFAULT_MIN;
 }
 
 static void prefs_sanitize(struct novalk_prefs *p)
@@ -95,6 +100,12 @@ static void prefs_sanitize(struct novalk_prefs *p)
 		p->boot_timeout = 0;
 	p->touch_diag = p->touch_diag ? 1 : 0;
 	p->snake_walls = p->snake_walls ? 1 : 0;
+	p->clock_12h = p->clock_12h ? 1 : 0;
+	p->rsvd0 = 0;
+	if (p->tz_offset_min < NOVALK_TZ_MIN_MIN)
+		p->tz_offset_min = NOVALK_TZ_MIN_MIN;
+	if (p->tz_offset_min > NOVALK_TZ_MAX_MIN)
+		p->tz_offset_min = NOVALK_TZ_MAX_MIN;
 }
 
 static void prefs_pack_into(struct lock_rec *rec, const struct novalk_prefs *p)
@@ -109,7 +120,14 @@ static void prefs_unpack_from(const struct lock_rec *rec)
 
 	prefs_set_defaults(&cur_prefs);
 	memcpy(&tmp, rec->pad, sizeof(tmp));
-	if (tmp.magic == PREFS_MAGIC) {
+	if (tmp.magic == PREFS_MAGIC || tmp.magic == PREFS_MAGIC_V1) {
+		if (tmp.magic == PREFS_MAGIC_V1) {
+			/* V1 had no clock settings: add the new defaults. */
+			tmp.magic = PREFS_MAGIC;
+			tmp.clock_12h = 0;
+			tmp.rsvd0 = 0;
+			tmp.tz_offset_min = NOVALK_TZ_DEFAULT_MIN;
+		}
 		prefs_sanitize(&tmp);
 		cur_prefs = tmp;
 	}

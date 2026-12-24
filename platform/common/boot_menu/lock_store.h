@@ -72,6 +72,12 @@ int lockstore_cred_valid(int type, const char *cred);
 
 #define NOVALK_THEME_COUNT	5
 
+/* Display time settings (applied on top of the UTC hardware RTC). */
+#define NOVALK_TZ_MIN_MIN	(-720)	/* UTC-12:00 */
+#define NOVALK_TZ_MAX_MIN	840	/* UTC+14:00 */
+#define NOVALK_TZ_STEP_MIN	30
+#define NOVALK_TZ_DEFAULT_MIN	(-480)	/* UTC-08:00 */
+
 struct novalk_prefs {
 	u32 magic;
 	u8  theme_id;
@@ -83,6 +89,9 @@ struct novalk_prefs {
 	u16 snake_best;
 	u16 game2048_best;
 	u16 pacman_best;
+	u8  clock_12h;
+	u8  rsvd0;
+	s16 tz_offset_min;
 };
 
 void lockstore_get_prefs(struct novalk_prefs *out);

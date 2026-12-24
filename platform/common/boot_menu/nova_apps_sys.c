@@ -175,12 +175,14 @@ static void info_draw_all(struct nova_rect *back_btn, int touch_ok)
 	y += 50;
 
 	memset(&tm, 0, sizeof(tm));
-	rtc_get_time(&tm);
 	gfx_draw_text(c3.x + 24, y, 2, t->text_dim, "RTC CLOCK");
-	if (rtc_time_valid(&tm)) {
-		snprintf(buf, sizeof(buf), "%04u-%02u-%02u %02u:%02u:%02u",
+	if (nova_time_local(&tm)) {
+		char clk[24];
+
+		nova_fmt_clock(clk, sizeof(clk), &tm, 1);
+		snprintf(buf, sizeof(buf), "%04u-%02u-%02u %s",
 			 (unsigned)tm.tm_year, (unsigned)tm.tm_mon, (unsigned)tm.tm_mday,
-			 (unsigned)tm.tm_hour, (unsigned)tm.tm_min, (unsigned)tm.tm_sec);
+			 clk);
 		gfx_draw_text_right(c3.x + c3.w - 24, y, 2, t->accent, buf);
 	} else {
 		gfx_draw_text_right(c3.x + c3.w - 24, y, 2, t->danger, "OFFLINE");
@@ -785,12 +787,106 @@ void nova_app_diag(int touch_ok)
 	}
 }
 
+#define TZ_COUNT	(((NOVALK_TZ_MAX_MIN - NOVALK_TZ_MIN_MIN) / NOVALK_TZ_STEP_MIN) + 1)
+
+static void nova_tz_picker(struct novalk_prefs *prefs, int touch_ok)
+{
+	struct nova_input in;
+	struct nova_rect back_btn;
+	const int cols = 4;
+	const int rows = (TZ_COUNT + cols - 1) / cols;
+	int W = gfx_width();
+	int mx = 24, gap = 8, y0 = 200;
+	int cw = (W - 2 * mx - (cols - 1) * gap) / cols;
+	int ch = 76;
+	int cur = ((int)prefs->tz_offset_min - NOVALK_TZ_MIN_MIN) / NOVALK_TZ_STEP_MIN;
+	int x = 0, y = 0, touching, i;
+	int first = 1;
+
+	if (cur < 0)
+		cur = 0;
+	if (cur >= TZ_COUNT)
+		cur = TZ_COUNT - 1;
+
+	nova_input_init(&in, touch_ok);
+
+	for (;;) {
+		const struct nova_theme *t = gfx_theme();
+
+		app_frame_bg("TIME ZONE", &back_btn, touch_ok);
+		gfx_draw_text_center(W / 2, 156, 2, t->text_dim,
+				     "RTC runs on UTC - select local offset");
+
+		for (i = 0; i < TZ_COUNT; i++) {
+			int r = i / cols, c = i % cols;
+			int cx = mx + c * (cw + gap);
+			int cy = y0 + r * (ch + gap);
+			int off = NOVALK_TZ_MIN_MIN + i * NOVALK_TZ_STEP_MIN;
+			int sel = (i == cur);
+			char lab[16];
+
+			nova_fmt_tz(lab, sizeof(lab), off);
+			if (sel) {
+				gfx_fill_rrect_vgrad(cx, cy, cw, ch, 20,
+						     t->accent, t->accent_dim);
+				gfx_stroke_rrect(cx, cy, cw, ch, 20, 3, 0xFFFFFF);
+			} else {
+				gfx_fill_rrect_vgrad(cx, cy, cw, ch, 20,
+						     t->surface_hi, t->bg_bot);
+				gfx_stroke_rrect(cx, cy, cw, ch, 20, 1, t->border);
+			}
+			gfx_draw_text(cx + (cw - gfx_text_width(2, lab)) / 2,
+				      cy + (ch - 32) / 2, 2,
+				      sel ? t->bg_top : 0xFFFFFF, lab);
+		}
+
+		gfx_draw_text_center(W / 2, y0 + rows * (ch + gap) + 16, 2,
+				     t->text_dim, "Tap a zone to apply");
+
+		if (first) {
+			first = 0;
+			gfx_transition_slide(1);
+		} else {
+			gfx_present();
+		}
+
+		for (;;) {
+			int ev = nova_input_poll(&in, &x, &y, &touching);
+
+			if (check_back(ev, x, y, &back_btn)) {
+				nova_input_wait_release(touch_ok, 800);
+				return;
+			}
+
+			if (ev & NEV_TAP) {
+				for (i = 0; i < TZ_COUNT; i++) {
+					int r = i / cols, c = i % cols;
+					int cx = mx + c * (cw + gap);
+					int cy = y0 + r * (ch + gap);
+
+					if (x < cx || x >= cx + cw ||
+					    y < cy || y >= cy + ch)
+						continue;
+					prefs->tz_offset_min = (s16)
+						(NOVALK_TZ_MIN_MIN + i * NOVALK_TZ_STEP_MIN);
+					lockstore_save_prefs(prefs);
+					nova_haptic_confirm();
+					nova_input_wait_release(touch_ok, 800);
+					return;
+				}
+			}
+			mdelay(10);
+		}
+	}
+}
+
 void nova_app_settings(int touch_ok)
 {
 	struct novalk_prefs prefs;
 	struct nova_input in;
 	struct nova_rect back_btn, sw[NOVALK_THEME_COUNT];
 	struct nova_rect slider_r, row_hap, row_tmo, row_diag;
+	struct nova_rect row_fmt, row_tz;
 	int W = gfx_width();
 	int first = 1, i;
 	int x = 0, y = 0, touching;
@@ -812,6 +908,8 @@ void nova_app_settings(int touch_ok)
 	row_hap.x = 24; row_hap.y = 626; row_hap.w = W - 48; row_hap.h = 108;
 	row_tmo.x = 24; row_tmo.y = 754; row_tmo.w = W - 48; row_tmo.h = 108;
 	row_diag.x = 24; row_diag.y = 882; row_diag.w = W - 48; row_diag.h = 108;
+	row_fmt.x = 24; row_fmt.y = 1010; row_fmt.w = W - 48; row_fmt.h = 108;
+	row_tz.x = 24; row_tz.y = 1138; row_tz.w = W - 48; row_tz.h = 108;
 
 	nova_input_init(&in, touch_ok);
 
@@ -874,7 +972,25 @@ void nova_app_settings(int touch_ok)
 		gfx_draw_toggle(row_diag.x + row_diag.w - 116, row_diag.y + 30,
 				90, 48, prefs.touch_diag);
 
-		gfx_draw_text_center(W / 2, 1030, 2, t->text_dim,
+		gfx_draw_glass_panel(&row_fmt, 24, 180, 0);
+		gfx_draw_text(row_fmt.x + 26, row_fmt.y + 22, 2, 0xFFFFFF, "Clock Format");
+		gfx_draw_text(row_fmt.x + 26, row_fmt.y + 58, 2, t->text_dim,
+			      "12-hour AM/PM or 24-hour");
+		gfx_draw_pill(row_fmt.x + row_fmt.w - 24 - 168, row_fmt.y + 28,
+			      168, 52,
+			      prefs.clock_12h ? t->accent : t->surface_hi,
+			      prefs.clock_12h ? t->bg_top : 0xFFFFFF,
+			      prefs.clock_12h ? "12H AM/PM" : "24 HOUR", 2);
+
+		gfx_draw_glass_panel(&row_tz, 24, 180, 0);
+		gfx_draw_text(row_tz.x + 26, row_tz.y + 22, 2, 0xFFFFFF, "Time Zone");
+		gfx_draw_text(row_tz.x + 26, row_tz.y + 58, 2, t->text_dim,
+			      "Local offset from UTC");
+		nova_fmt_tz(b, sizeof(b), prefs.tz_offset_min);
+		gfx_draw_pill(row_tz.x + row_tz.w - 24 - 168, row_tz.y + 28,
+			      168, 52, t->accent, t->bg_top, b, 2);
+
+		gfx_draw_text_center(W / 2, 1276, 2, t->text_dim,
 				     lockstore_writable() ?
 				     "Settings persist across reboots" :
 				     "Session mode (flash read-only)");
@@ -931,6 +1047,17 @@ void nova_app_settings(int touch_ok)
 					prefs.touch_diag = prefs.touch_diag ? 0 : 1;
 					nova_haptic_tick();
 					lockstore_save_prefs(&prefs);
+					break;
+				} else if (nova_inside(&row_fmt, x, y)) {
+					prefs.clock_12h = prefs.clock_12h ? 0 : 1;
+					nova_haptic_tick();
+					lockstore_save_prefs(&prefs);
+					break;
+				} else if (nova_inside(&row_tz, x, y)) {
+					nova_haptic_tick();
+					nova_tz_picker(&prefs, touch_ok);
+					lockstore_get_prefs(&prefs);
+					nova_input_init(&in, touch_ok);
 					break;
 				}
 			}

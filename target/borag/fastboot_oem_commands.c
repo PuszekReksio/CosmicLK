@@ -16,6 +16,8 @@
 #include <platform/mt_gpt.h>
 #include <platform/timer.h>
 #include <dev/udc.h>
+#include "../../platform/common/boot_menu/lock_store.h"
+#include "../../platform/common/boot_menu/nova_gfx.h"
 #ifdef MTK_TPD_SUPPORT
 #include <dev/tpd.h>
 #include <target/cust_tpd.h>
@@ -96,8 +98,10 @@ static void cmd_oem_novalk_info(const char *arg, void *data, unsigned sz)
 
 static void cmd_oem_rtc_info(const char *arg, void *data, unsigned sz)
 {
-	struct rtc_time raw, tm;
-	char msg[60];
+	struct rtc_time raw, tm, local;
+	struct novalk_prefs prefs;
+	char msg[60], tz[16], clk[24];
+	int local_ok;
 
 	(void)arg;
 	(void)data;
@@ -119,6 +123,30 @@ static void cmd_oem_rtc_info(const char *arg, void *data, unsigned sz)
 		 (unsigned)tm.tm_year, (unsigned)tm.tm_mon, (unsigned)tm.tm_mday,
 		 (unsigned)tm.tm_hour, (unsigned)tm.tm_min, (unsigned)tm.tm_sec,
 		 rtc_time_valid(&tm) ? 1u : 0u);
+	fastboot_info(msg);
+
+	lockstore_get_prefs(&prefs);
+	local_ok = nova_time_local(&local);
+	nova_fmt_tz(tz, sizeof(tz), prefs.tz_offset_min);
+	snprintf(msg, sizeof(msg), "Clock prefs: tz=%s 12h=%u",
+		 tz, prefs.clock_12h ? 1u : 0u);
+	fastboot_info(msg);
+	if (local_ok) {
+		nova_fmt_clock(clk, sizeof(clk), &local, 1);
+		snprintf(msg, sizeof(msg), "Local %04u-%02u-%02u %s",
+			 (unsigned)local.tm_year, (unsigned)local.tm_mon,
+			 (unsigned)local.tm_mday, clk);
+		fastboot_info(msg);
+	} else {
+		fastboot_info("Local RTC OFFLINE");
+	}
+	snprintf(msg, sizeof(msg), "UI clock: draws=%u last=%s",
+		 novalk_fastboot_ui_clock_paints(),
+		 novalk_fastboot_ui_clock_last());
+	fastboot_info(msg);
+	snprintf(msg, sizeof(msg), "UI xfer: draws=%u events=%u",
+		 novalk_fastboot_ui_transfer_paints(),
+		 novalk_fastboot_ui_transfer_events());
 	fastboot_info(msg);
 	fastboot_okay("");
 }
