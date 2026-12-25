@@ -14,7 +14,7 @@
  *   bias ENN   : GPIO173 (GPIO_LCD_BIAS_ENN_PIN)
  *   bias IC    : NT50358A on I2C6, address 0x3E
  *                cmd 0x00 = 0x14, cmd 0x01 = 0x14 (+/-6V)
- *   backlight  : DCS 0x51, 12-bit DBV (high nibble first), 0..4095
+ *   backlight  : DCS 0x51, 12-bit DBV (DBV[11:4] then DBV[3:0]), 0..4095
  *   ESD probe  : DCS 0x0A == 0x9C
  */
 
@@ -364,16 +364,18 @@ static unsigned int lcm_ata_check(unsigned char *buffer)
 static void lcm_setbacklight_cmdq(void *handle, unsigned int level)
 {
 	/*
-	 * FT8006S DCS 0x51 takes a 12-bit DBV, low byte first then the
-	 * high nibble (matches the stock init table {0xFF, 0x0F} = 4095).
+	 * FT8006S DCS 0x51 takes a 12-bit DBV as DBV[11:4] followed by
+	 * DBV[3:0] (big-endian nibble layout), matching the init table
+	 * {0xFF, 0x0F} = 4095.  Writing it little-endian makes brightness
+	 * jump wildly across levels.
 	 */
 	/* callers pass 0..255 (NOVALK_BACKLIGHT_DBV_MAX) */
 	if (level > 255)
 		level = 255;
 	level = level * 4095 / 255;
 
-	bl_level[0].para_list[0] = level & 0xFF;
-	bl_level[0].para_list[1] = (level >> 8) & 0x0F;
+	bl_level[0].para_list[0] = (level >> 4) & 0xFF;
+	bl_level[0].para_list[1] = level & 0x0F;
 	LCM_LOGI("%s: backlight level = %d\n", __func__, level);
 	push_table(handle, bl_level,
 		   sizeof(bl_level) / sizeof(struct LCM_setting_table), 1);
