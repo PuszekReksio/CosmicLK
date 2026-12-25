@@ -1737,6 +1737,35 @@ void nova_fmt_tz(char *buf, int len, int off_min)
 	snprintf(buf, len, "UTC%c%02d:%02d", sign, a / 60, a % 60);
 }
 
+static int g_status_bar_offset = -1;
+
+int gfx_status_bar_offset(void)
+{
+	struct novalk_prefs p;
+
+	if (g_status_bar_offset < 0) {
+		lockstore_get_prefs(&p);
+		if (p.status_bar_offset > 100)
+			p.status_bar_offset = 100;
+		g_status_bar_offset = (int)p.status_bar_offset;
+	}
+	return g_status_bar_offset;
+}
+
+void gfx_set_status_bar_offset(int off)
+{
+	if (off < 0)
+		off = 0;
+	if (off > 100)
+		off = 100;
+	g_status_bar_offset = off;
+}
+
+int gfx_status_bar_h(void)
+{
+	return NOVA_STATUS_BAR_BASE_H + gfx_status_bar_offset();
+}
+
 void gfx_draw_status_bar(const char *title, int touch_ok)
 {
 	const struct nova_theme *t = gfx_theme();
@@ -1745,10 +1774,12 @@ void gfx_draw_status_bar(const char *title, int touch_ok)
 	char bat[16];
 	int mv, pct, chg;
 	int bx, by, bw, bh, fill_w;
+	int off = gfx_status_bar_offset();
+	int bar_h = NOVA_STATUS_BAR_BASE_H + off;
 	u32 bat_col;
 
-	gfx_fill_rect(0, 0, g_w, NOVA_STATUS_BAR_H, t->bar_bg);
-	gfx_fill_rect(0, NOVA_STATUS_BAR_H - 1, g_w, 1, t->border);
+	gfx_fill_rect(0, 0, g_w, bar_h, t->bar_bg);
+	gfx_fill_rect(0, bar_h - 1, g_w, 1, t->border);
 
 	if (nova_time_local(&tm)) {
 		nova_fmt_clock(clk, sizeof(clk), &tm, 0);
@@ -1758,13 +1789,13 @@ void gfx_draw_status_bar(const char *title, int touch_ok)
 			 (unsigned)((up / 3600u) % 100u),
 			 (unsigned)((up / 60u) % 60u));
 	}
-	gfx_draw_text(24, 16, 2, t->text, clk);
+	gfx_draw_text(24, 16 + off, 2, t->text, clk);
 
 	if (lockstore_enabled())
-		gfx_fill_circle(24 + gfx_text_width(2, clk) + 18, 32, 6, t->ok);
+		gfx_fill_circle(24 + gfx_text_width(2, clk) + 18, 32 + off, 6, t->ok);
 
 	if (title)
-		gfx_draw_text_center(g_w / 2, 16, 2, t->text_dim, title);
+		gfx_draw_text_center(g_w / 2, 16 + off, 2, t->text_dim, title);
 
 	mv = get_bat_volt(1);
 	pct = nova_battery_percent(mv);
@@ -1773,7 +1804,7 @@ void gfx_draw_status_bar(const char *title, int touch_ok)
 	bw = 44;
 	bh = 22;
 	bx = g_w - 24 - bw - 4;
-	by = (NOVA_STATUS_BAR_H - bh) / 2;
+	by = off + (NOVA_STATUS_BAR_BASE_H - bh) / 2;
 
 	if (pct < 0)
 		pct = 50;
@@ -1788,16 +1819,16 @@ void gfx_draw_status_bar(const char *title, int touch_ok)
 		gfx_fill_rrect(bx + 4, by + 4, fill_w, bh - 8, 2, bat_col);
 
 	snprintf(bat, sizeof(bat), "%d%%%s", pct, chg ? "+" : "");
-	gfx_draw_text_right(bx - 12, 16, 2, chg ? t->ok : t->text, bat);
+	gfx_draw_text_right(bx - 12, 16 + off, 2, chg ? t->ok : t->text, bat);
 
 	if (touch_ok)
-		gfx_fill_circle(bx - 12 - gfx_text_width(2, bat) - 18, 32, 5, t->accent);
+		gfx_fill_circle(bx - 12 - gfx_text_width(2, bat) - 18, 32 + off, 5, t->accent);
 }
 
 void gfx_draw_app_header(const char *title, struct nova_rect *back_btn, int touch_ok)
 {
 	const struct nova_theme *t = gfx_theme();
-	int hy = NOVA_STATUS_BAR_H + 16;
+	int hy = gfx_status_bar_h() + 16;
 
 	gfx_clear_bg();
 	gfx_draw_status_bar(NULL, touch_ok);

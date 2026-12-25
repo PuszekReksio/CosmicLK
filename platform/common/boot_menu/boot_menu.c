@@ -35,6 +35,7 @@
 #include "nova_input.h"
 
 extern kal_bool pmic_chrdet_status(void);
+extern void mt_set_serial_num(void);
 
 struct boot_menu_entry {
 	u8 boot_mode;
@@ -92,7 +93,7 @@ static void menu_layout(void)
 	g_w = gfx_width();
 	g_h = gfx_height();
 
-	g_brand_y = NOVA_STATUS_BAR_H + 34;
+	g_brand_y = gfx_status_bar_h() + 34;
 
 	cw = g_w - 64;
 	if (cw > 656)
@@ -273,6 +274,8 @@ void boot_menu_select(void)
 	int i;
 
 	dprintf(INFO, "\n[BOOTMENU] CosmicLK 2.0 boot menu\n");
+
+	mt_set_serial_num();
 
 #ifdef MTK_KPD_CTRL_SUPPORT
 	mtk_keypad_init();

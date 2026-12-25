@@ -10,6 +10,7 @@
 #include <dev/tpd.h>
 #include <target/cust_tpd.h>
 #endif
+#include "lock_store.h"
 #include "nova_input.h"
 
 #ifndef MTK_PMIC_PWR_KEY
@@ -18,22 +19,59 @@
 
 #define SWIPE_THRESHOLD	56
 #define RELEASE_FRAMES	4
-#define VIBR_VOSEL_2V8	0x9
+#define HAPTIC_LEVEL_MIN	15
+#define HAPTIC_LEVEL_DEF	80
+
+/*
+ * MT6357 RG_VIBR_VOSEL codes with datasheet output voltages:
+ * 0x0=1.2V 0x1=1.3V 0x2=1.5V 0x4=1.8V 0x5=2.0V 0x9=2.8V 0xB=3.0V 0xD=3.3V
+ */
+static const u8 vibr_vosel_tbl[] = {
+	0x0, 0x1, 0x2, 0x4, 0x5, 0x9, 0xB, 0xD
+};
 
 static int g_haptic_enabled = 1;
+static int g_haptic_level = -1;
 static int g_haptic_active;
 static int g_haptic_phase;
 static ulong g_haptic_start;
 static ulong g_haptic_dur;
 
+static u8 vibr_vosel(void)
+{
+	int lvl = g_haptic_level;
+
+	if (lvl < 0) {
+		struct novalk_prefs p;
+
+		lockstore_get_prefs(&p);
+		lvl = p.haptic_level;
+		if (lvl < HAPTIC_LEVEL_MIN || lvl > 100)
+			lvl = HAPTIC_LEVEL_DEF;
+		g_haptic_level = lvl;
+	}
+	return vibr_vosel_tbl[((lvl - HAPTIC_LEVEL_MIN) * 7 + 42) / 85];
+}
+
 static void vibr_hw_set(int on)
 {
 	if (on) {
-		pmic_set_register_value(PMIC_RG_VIBR_VOSEL, VIBR_VOSEL_2V8);
+		pmic_set_register_value(PMIC_RG_VIBR_VOSEL, vibr_vosel());
 		pmic_set_register_value(PMIC_RG_LDO_VIBR_EN, 1);
 	} else {
 		pmic_set_register_value(PMIC_RG_LDO_VIBR_EN, 0);
 	}
+}
+
+void nova_haptic_set_level(int pct)
+{
+	if (pct < HAPTIC_LEVEL_MIN)
+		pct = HAPTIC_LEVEL_MIN;
+	if (pct > 100)
+		pct = 100;
+	g_haptic_level = pct;
+	if (g_haptic_active)
+		pmic_set_register_value(PMIC_RG_VIBR_VOSEL, vibr_vosel());
 }
 
 void nova_haptic_set_enabled(int enabled)

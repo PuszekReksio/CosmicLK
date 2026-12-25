@@ -198,10 +198,8 @@ static void cmd_oem_touch_debug(const char *arg, void *data, unsigned sz)
 		 tpd_available() ? "READY" : "OFFLINE",
 		 tpd_name(), d->id);
 	fastboot_info(msg);
-	snprintf(msg, sizeof(msg), "raw=%d,%d mapped=%d,%d off=%d,%d scale=%d/%d",
-		 d->raw_x, d->raw_y, d->x, d->y,
-		 TPD_X_OFFSET, TPD_Y_OFFSET,
-		 TPD_Y_SCALE_NUM, TPD_Y_SCALE_DEN);
+	snprintf(msg, sizeof(msg), "raw=%d,%d mapped=%d,%d",
+		 d->raw_x, d->raw_y, d->x, d->y);
 	fastboot_info(msg);
 	snprintf(msg, sizeof(msg), "frames=%u touch=%u bad=%u int=%d fw_loaded=%d",
 		 (unsigned)d->frames, (unsigned)d->touch_frames,
@@ -659,8 +657,8 @@ static void cmd_oem_novalk_backlight(const char *arg, void *data, unsigned sz)
 	}
 
 	pct = atoi(arg);
-	if (pct < 10 || pct > 100) {
-		fastboot_fail("range must be 10..100");
+	if (pct < 1 || pct > 100) {
+		fastboot_fail("range must be 1..100");
 		return;
 	}
 	novalk_backlight_set_percent(pct);

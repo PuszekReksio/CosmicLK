@@ -90,7 +90,8 @@ struct novalk_prefs {
 	u16 game2048_best;
 	u16 pacman_best;
 	u8  clock_12h;
-	u8  rsvd0;
+	u8  status_bar_offset;
+	u8  haptic_level;
 	s16 tz_offset_min;
 };
 

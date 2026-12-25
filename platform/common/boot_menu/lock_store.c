@@ -81,7 +81,8 @@ static void prefs_set_defaults(struct novalk_prefs *p)
 	p->game2048_best = 0;
 	p->pacman_best = 0;
 	p->clock_12h = 0;
-	p->rsvd0 = 0;
+	p->status_bar_offset = 0;
+	p->haptic_level = 80;
 	p->tz_offset_min = NOVALK_TZ_DEFAULT_MIN;
 }
 
@@ -90,8 +91,8 @@ static void prefs_sanitize(struct novalk_prefs *p)
 	p->magic = PREFS_MAGIC;
 	if (p->theme_id >= NOVALK_THEME_COUNT)
 		p->theme_id = 0;
-	if (p->brightness < 15)
-		p->brightness = 15;
+	if (p->brightness < 1)
+		p->brightness = 1;
 	if (p->brightness > 100)
 		p->brightness = 100;
 	p->haptics = p->haptics ? 1 : 0;
@@ -101,7 +102,12 @@ static void prefs_sanitize(struct novalk_prefs *p)
 	p->touch_diag = p->touch_diag ? 1 : 0;
 	p->snake_walls = p->snake_walls ? 1 : 0;
 	p->clock_12h = p->clock_12h ? 1 : 0;
-	p->rsvd0 = 0;
+	if (p->status_bar_offset > 100)
+		p->status_bar_offset = 100;
+	if (p->haptic_level < 15)
+		p->haptic_level = 80;
+	if (p->haptic_level > 100)
+		p->haptic_level = 100;
 	if (p->tz_offset_min < NOVALK_TZ_MIN_MIN)
 		p->tz_offset_min = NOVALK_TZ_MIN_MIN;
 	if (p->tz_offset_min > NOVALK_TZ_MAX_MIN)
@@ -125,7 +131,8 @@ static void prefs_unpack_from(const struct lock_rec *rec)
 			/* V1 had no clock settings: add the new defaults. */
 			tmp.magic = PREFS_MAGIC;
 			tmp.clock_12h = 0;
-			tmp.rsvd0 = 0;
+			tmp.status_bar_offset = 0;
+			tmp.haptic_level = 80;
 			tmp.tz_offset_min = NOVALK_TZ_DEFAULT_MIN;
 		}
 		prefs_sanitize(&tmp);

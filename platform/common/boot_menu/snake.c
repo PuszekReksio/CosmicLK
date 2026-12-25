@@ -63,7 +63,7 @@ static void layout_snake(void)
 	int gap = 16;
 	int bw = (W - 48 - 3 * gap) / 4;
 	int bh = 108;
-	int hud_end = NOVA_STATUS_BAR_H + 132;
+	int hud_end = gfx_status_bar_h() + 132;
 	int pad_h = 160;
 	int i;
 
@@ -137,7 +137,7 @@ static void draw_food(int x, int y)
 static void draw_hud(int touch_ok)
 {
 	const struct nova_theme *t = gfx_theme();
-	struct nova_rect hud = { 18, NOVA_STATUS_BAR_H + 12, W - 36, 108 };
+	struct nova_rect hud = { 18, gfx_status_bar_h() + 12, W - 36, 108 };
 	char line[48];
 
 	gfx_draw_status_bar("SNAKE", touch_ok);

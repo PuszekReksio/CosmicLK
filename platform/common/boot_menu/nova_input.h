@@ -29,6 +29,7 @@ int  nova_input_poll(struct nova_input *in, int *x, int *y, int *touching);
 
 void nova_haptic_set_enabled(int enabled);
 int  nova_haptic_get_enabled(void);
+void nova_haptic_set_level(int pct);
 void nova_haptic_pulse(int ms);
 void nova_haptic_tick(void);
 void nova_haptic_confirm(void);

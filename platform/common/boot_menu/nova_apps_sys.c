@@ -35,7 +35,7 @@ extern ssize_t partition_read(const char *part_name, off_t offset, u8 *data, siz
 static void app_frame_bg(const char *title, struct nova_rect *back_btn, int touch_ok)
 {
 	const struct nova_theme *t = gfx_theme();
-	int hy = NOVA_STATUS_BAR_H + 14;
+	int hy = gfx_status_bar_h() + 14;
 
 	gfx_draw_wallpaper();
 	gfx_draw_status_bar(NULL, touch_ok);
@@ -63,6 +63,47 @@ static int check_back(int ev, int x, int y, const struct nova_rect *back_btn)
 	return 0;
 }
 
+static void info_preloader_fallback(char *out, int outsz)
+{
+	static const char tag[] = "MTK_BLOADER_INFO_";
+	static const char *const parts[] = { "preloader", "preloader_a", "preloader_b" };
+	static u8 chunk[4096] __attribute__((aligned(64)));
+	int p, off, i, j, n;
+	ssize_t rd, r2;
+
+	out[0] = '\0';
+	for (p = 0; p < 3; p++) {
+		for (off = 0; off < 0x40000; off += sizeof(chunk)) {
+			rd = partition_read(parts[p], off, chunk, sizeof(chunk));
+			if (rd <= 0)
+				break;
+			for (i = 0; i + (int)sizeof(tag) - 1 <= rd; i++) {
+				u8 name[48];
+
+				if (memcmp(chunk + i, tag, sizeof(tag) - 1) != 0)
+					continue;
+				r2 = partition_read(parts[p], off + i + sizeof(tag) - 1,
+						    name, sizeof(name) - 1);
+				if (r2 <= 0)
+					continue;
+				n = 0;
+				j = 0;
+				while (j < r2 && name[j] >= 0x20 && name[j] < 0x7f)
+					j++;
+				while (j < r2 && (name[j] < 0x20 || name[j] >= 0x7f))
+					j++;
+				while (j < r2 && name[j] >= 0x20 && name[j] < 0x7f &&
+				       n < outsz - 1)
+					out[n++] = (char)name[j++];
+				out[n] = '\0';
+				if (n >= 4)
+					return;
+				out[0] = '\0';
+			}
+		}
+	}
+}
+
 static void info_draw_all(struct nova_rect *back_btn, int touch_ok)
 {
 	const struct nova_theme *t = gfx_theme();
@@ -74,7 +115,7 @@ static void info_draw_all(struct nova_rect *back_btn, int touch_ok)
 	unsigned unlocked = get_unlocked_status();
 	struct rtc_time tm;
 	struct nova_rect c1, c2, c3;
-	char buf[48], pl[16];
+	char buf[48], pl[32];
 	int y, i;
 
 	app_frame_bg("SYSTEM INFO", back_btn, touch_ok);
@@ -128,6 +169,8 @@ static void info_draw_all(struct nova_rect *back_btn, int touch_ok)
 			pl[i] = (char)g_boot_arg->pl_version[i];
 		pl[i] = '\0';
 	}
+	if (!pl[0])
+		info_preloader_fallback(pl, sizeof(pl));
 	gfx_draw_text(c2.x + 24, y, 2, t->text_dim, "PRELOADER");
 	gfx_draw_text_right(c2.x + c2.w - 24, y, 2, 0xFFFFFF, pl[0] ? pl : "N/A");
 	y += 50;
@@ -886,13 +929,17 @@ void nova_app_settings(int touch_ok)
 	struct nova_input in;
 	struct nova_rect back_btn, sw[NOVALK_THEME_COUNT];
 	struct nova_rect slider_r, row_hap, row_tmo, row_diag;
-	struct nova_rect row_fmt, row_tz;
+	struct nova_rect row_fmt, row_tz, sb_card, slider_sb;
+	struct nova_rect toggle_hp, slider_hp;
 	int W = gfx_width();
 	int first = 1, i;
 	int x = 0, y = 0, touching;
 	int dragging_bl = 0;
+	int dragging_sb = 0;
+	int dragging_hp = 0;
 
 	lockstore_get_prefs(&prefs);
+	nova_haptic_set_level(prefs.haptic_level);
 
 	for (i = 0; i < NOVALK_THEME_COUNT; i++) {
 		int sw_w = 104;
@@ -905,11 +952,17 @@ void nova_app_settings(int touch_ok)
 
 	slider_r.x = 48; slider_r.y = 492; slider_r.w = W - 96; slider_r.h = 64;
 
-	row_hap.x = 24; row_hap.y = 626; row_hap.w = W - 48; row_hap.h = 108;
-	row_tmo.x = 24; row_tmo.y = 754; row_tmo.w = W - 48; row_tmo.h = 108;
-	row_diag.x = 24; row_diag.y = 882; row_diag.w = W - 48; row_diag.h = 108;
-	row_fmt.x = 24; row_fmt.y = 1010; row_fmt.w = W - 48; row_fmt.h = 108;
-	row_tz.x = 24; row_tz.y = 1138; row_tz.w = W - 48; row_tz.h = 108;
+	row_hap.x = 24; row_hap.y = 626; row_hap.w = W - 48; row_hap.h = 194;
+	row_tmo.x = 24; row_tmo.y = 840; row_tmo.w = W - 48; row_tmo.h = 108;
+	row_diag.x = 24; row_diag.y = 968; row_diag.w = W - 48; row_diag.h = 108;
+	row_fmt.x = 24; row_fmt.y = 1096; row_fmt.w = W - 48; row_fmt.h = 108;
+	row_tz.x = 24; row_tz.y = 1224; row_tz.w = W - 48; row_tz.h = 108;
+	sb_card.x = 24; sb_card.y = 1352; sb_card.w = W - 48; sb_card.h = 194;
+	slider_sb.x = 48; slider_sb.y = 1426; slider_sb.w = W - 96; slider_sb.h = 64;
+	toggle_hp.x = row_hap.x + row_hap.w - 24 - 90;
+	toggle_hp.y = row_hap.y + 8;
+	toggle_hp.w = 90; toggle_hp.h = 48;
+	slider_hp.x = 48; slider_hp.y = 706; slider_hp.w = W - 96; slider_hp.h = 64;
 
 	nova_input_init(&in, touch_ok);
 
@@ -947,11 +1000,13 @@ void nova_app_settings(int touch_ok)
 				(int)prefs.brightness);
 
 		gfx_draw_glass_panel(&row_hap, 24, 180, 0);
-		gfx_draw_text(row_hap.x + 26, row_hap.y + 22, 2, 0xFFFFFF, "Haptic Feedback");
-		gfx_draw_text(row_hap.x + 26, row_hap.y + 58, 2, t->text_dim,
-			      "PMIC vibration on touch");
-		gfx_draw_toggle(row_hap.x + row_hap.w - 116, row_hap.y + 30,
-				90, 48, prefs.haptics);
+		gfx_draw_text(row_hap.x + 24, row_hap.y + 20, 2, t->accent, "HAPTIC MOTOR");
+		snprintf(b, sizeof(b), "%u%%", (unsigned)prefs.haptic_level);
+		gfx_draw_text_right(toggle_hp.x - 16, row_hap.y + 20, 2, 0xFFFFFF, b);
+		gfx_draw_toggle(toggle_hp.x, toggle_hp.y, toggle_hp.w,
+				toggle_hp.h, prefs.haptics);
+		gfx_draw_slider(slider_hp.x, slider_hp.y, slider_hp.w,
+				slider_hp.h, (int)prefs.haptic_level);
 
 		gfx_draw_glass_panel(&row_tmo, 24, 180, 0);
 		gfx_draw_text(row_tmo.x + 26, row_tmo.y + 22, 2, 0xFFFFFF, "Auto-Boot Timer");
@@ -990,7 +1045,14 @@ void nova_app_settings(int touch_ok)
 		gfx_draw_pill(row_tz.x + row_tz.w - 24 - 168, row_tz.y + 28,
 			      168, 52, t->accent, t->bg_top, b, 2);
 
-		gfx_draw_text_center(W / 2, 1276, 2, t->text_dim,
+		gfx_draw_glass_panel(&sb_card, 26, 180, 0);
+		gfx_draw_text(sb_card.x + 24, sb_card.y + 20, 2, t->accent, "TOP BAR OFFSET");
+		snprintf(b, sizeof(b), "%u PX", (unsigned)prefs.status_bar_offset);
+		gfx_draw_text_right(sb_card.x + sb_card.w - 24, sb_card.y + 20, 2, 0xFFFFFF, b);
+		gfx_draw_slider(slider_sb.x, slider_sb.y, slider_sb.w, slider_sb.h,
+				(int)prefs.status_bar_offset);
+
+		gfx_draw_text_center(W / 2, 1572, 2, t->text_dim,
 				     lockstore_writable() ?
 				     "Settings persist across reboots" :
 				     "Session mode (flash read-only)");
@@ -1028,7 +1090,11 @@ void nova_app_settings(int touch_ok)
 
 				if (nova_inside(&slider_r, x, y)) {
 					dragging_bl = 1;
-				} else if (nova_inside(&row_hap, x, y)) {
+				} else if (nova_inside(&slider_sb, x, y)) {
+					dragging_sb = 1;
+				} else if (nova_inside(&slider_hp, x, y)) {
+					dragging_hp = 1;
+				} else if (nova_inside(&toggle_hp, x, y)) {
 					prefs.haptics = prefs.haptics ? 0 : 1;
 					nova_haptic_set_enabled(prefs.haptics);
 					if (prefs.haptics)
@@ -1063,8 +1129,8 @@ void nova_app_settings(int touch_ok)
 			}
 
 			if (dragging_bl && touching) {
-				int pct = 15 + ((x - slider_r.x) * 85) / slider_r.w;
-				if (pct < 15) pct = 15;
+				int pct = 1 + ((x - slider_r.x) * 99) / slider_r.w;
+				if (pct < 1) pct = 1;
 				if (pct > 100) pct = 100;
 				if (pct != (int)prefs.brightness) {
 					prefs.brightness = (u8)pct;
@@ -1073,6 +1139,35 @@ void nova_app_settings(int touch_ok)
 				}
 			} else if (dragging_bl && !touching) {
 				dragging_bl = 0;
+				lockstore_save_prefs(&prefs);
+			}
+
+			if (dragging_sb && touching) {
+				int px = ((x - slider_sb.x) * 100) / slider_sb.w;
+				if (px < 0) px = 0;
+				if (px > 100) px = 100;
+				if (px != (int)prefs.status_bar_offset) {
+					prefs.status_bar_offset = (u8)px;
+					gfx_set_status_bar_offset(px);
+					break;
+				}
+			} else if (dragging_sb && !touching) {
+				dragging_sb = 0;
+				lockstore_save_prefs(&prefs);
+			}
+
+			if (dragging_hp && touching) {
+				int pct = 15 + ((x - slider_hp.x) * 85) / slider_hp.w;
+				if (pct < 15) pct = 15;
+				if (pct > 100) pct = 100;
+				if (pct != (int)prefs.haptic_level) {
+					prefs.haptic_level = (u8)pct;
+					nova_haptic_set_level(pct);
+					nova_haptic_tick();
+					break;
+				}
+			} else if (dragging_hp && !touching) {
+				dragging_hp = 0;
 				lockstore_save_prefs(&prefs);
 			}
 

@@ -18,7 +18,7 @@ extern kal_bool pmic_chrdet_status(void);
 static void util_frame_bg(const char *title, struct nova_rect *back_btn, int touch_ok)
 {
 	const struct nova_theme *t = gfx_theme();
-	int hy = NOVA_STATUS_BAR_H + 14;
+	int hy = gfx_status_bar_h() + 14;
 
 	gfx_draw_wallpaper();
 	gfx_draw_status_bar(NULL, touch_ok);

@@ -54,7 +54,7 @@ enum nova_icon {
 	ICON_CHEVRON
 };
 
-#define NOVA_STATUS_BAR_H	64
+#define NOVA_STATUS_BAR_BASE_H	64
 
 int  gfx_init(int use_backbuffer);
 void gfx_shutdown(void);
@@ -113,6 +113,9 @@ void gfx_draw_toggle(int x, int y, int w, int h, int on);
 void gfx_draw_slider(int x, int y, int w, int h, int pct);
 
 void gfx_draw_icon(int icon, int cx, int cy, int sz, u32 color);
+int  gfx_status_bar_offset(void);
+void gfx_set_status_bar_offset(int off);
+int  gfx_status_bar_h(void);
 void gfx_draw_status_bar(const char *title, int touch_ok);
 void gfx_draw_app_header(const char *title, struct nova_rect *back_btn, int touch_ok);
 

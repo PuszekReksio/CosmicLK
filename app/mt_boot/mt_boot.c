@@ -1975,7 +1975,7 @@ static inline int read_product_usbid(char *serialno)
 
 /******************************************************************************
 ******************************************************************************/
-static void set_serial_num(void)
+void mt_set_serial_num(void)
 {
 	unsigned int len;
 	char *id_tmp = get_env("MTK_DEVICE_ID");
@@ -2031,7 +2031,7 @@ void mt_boot_init(const struct app_descriptor *app)
 	unsigned usb_init = 0;
 	unsigned sz = 0;
 
-	set_serial_num();
+	mt_set_serial_num();
 
 #ifdef MTK_DEBUG_SHELL
     if (app != NULL)

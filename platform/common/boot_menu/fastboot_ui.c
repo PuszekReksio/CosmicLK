@@ -476,9 +476,9 @@ void novalk_fastboot_ui_show(void)
 	fb_info_collect();
 
 	gfx_draw_wallpaper();
-	gfx_draw_status_bar("FASTBOOT", 0);
+	gfx_draw_status_bar(NULL, 0);
 
-	y = NOVA_STATUS_BAR_H + 22;
+	y = gfx_status_bar_h() + 22;
 	{
 		int nw = gfx_text_width(4, COSMICLK_BRAND_A);
 		int lw = gfx_text_width(4, COSMICLK_BRAND_B);
@@ -668,7 +668,7 @@ void novalk_fastboot_ui_tick(void)
 	g_clock_prefs_id = prefs_id;
 	g_clock_text_ok = 1;
 
-	gfx_draw_status_bar("FASTBOOT", 0);
+	gfx_draw_status_bar(NULL, 0);
 	gfx_present();
 	g_clock_paints++;
 }

@@ -73,7 +73,7 @@ static void launcher_layout(void)
 	H = gfx_height();
 
 	g_hero_r.x = 26;
-	g_hero_r.y = NOVA_STATUS_BAR_H + 20;
+	g_hero_r.y = gfx_status_bar_h() + 20;
 	g_hero_r.w = W - 52;
 	g_hero_r.h = 212;
 
@@ -103,7 +103,7 @@ static void launcher_layout(void)
 	}
 
 	g_dock_r.x = 26;
-	g_dock_r.y = H - 300;
+	g_dock_r.y = H - 270;
 	g_dock_r.w = W - 52;
 	g_dock_r.h = 186;
 
@@ -226,7 +226,7 @@ static void launcher_draw_all(int touch_ok, int android_armed, int pressed_grid,
 				     b->y + b->h + 12, 2, fg, lbl);
 	}
 
-	gfx_fill_rrect_alpha((W - 220) / 2, H - 54, 220, 8, 4, 0xFFFFFF, 165);
+	gfx_fill_rrect_alpha((W - 220) / 2, H - 8, 220, 8, 4, 0xFFFFFF, 165);
 }
 
 int novalk_os_run_ex(int touch_ok)
@@ -264,7 +264,7 @@ int novalk_os_run_ex(int touch_ok)
 		if (ev & NEV_TAP) {
 			if (nova_inside(&g_bl_dn, x, y)) {
 				int pct = novalk_backlight_get_percent() - 15;
-				if (pct < 15) pct = 15;
+				if (pct < 1) pct = 1;
 				novalk_backlight_set_percent(pct);
 				lockstore_get_prefs(&prefs);
 				prefs.brightness = (u8)pct;

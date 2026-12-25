@@ -521,8 +521,8 @@ void mt65xx_backlight_max(void)
 
 void novalk_backlight_set_percent(int pct)
 {
-	if (pct < 10)
-		pct = 10;
+	if (pct < 1)
+		pct = 1;
 	if (pct > 100)
 		pct = 100;
 	g_novalk_bl_pct = pct;
@@ -531,8 +531,8 @@ void novalk_backlight_set_percent(int pct)
 	{
 		unsigned int dbv = ((unsigned int)pct * NOVALK_BACKLIGHT_DBV_MAX) / 100u;
 
-		if (dbv < NOVALK_BACKLIGHT_DBV_MAX / 16u)
-			dbv = NOVALK_BACKLIGHT_DBV_MAX / 16u;
+		if (dbv < NOVALK_BACKLIGHT_DBV_MAX / 100u)
+			dbv = NOVALK_BACKLIGHT_DBV_MAX / 100u;
 		if (novalk_backlight_set_dbv(dbv) == 0) {
 			g_lastlevel[MT65XX_LED_TYPE_LCD] = LED_FULL;
 			return;

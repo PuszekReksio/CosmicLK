@@ -309,7 +309,7 @@ const char *tpd_name(void)
 	return tpd_label;
 }
 
-/* Apply the board coordinate fixups; also used by the calibration command. */
+/* Apply panel orientation (no offset/scale fixups). */
 void tpd_map_point(int *px, int *py)
 {
 	int x = *px, y = *py;
@@ -327,34 +327,6 @@ void tpd_map_point(int *px, int *py)
 #endif
 #if TPD_INVERT_Y
 	y = TPD_PANEL_HEIGHT - 1 - y;
-#endif
-/* Optional offset/scale fixups for the Chipone TDDI; currently all
- * identity (the panel firmware reports native framebuffer coordinates).
- * FocalTech panels skip these fixups and always report native coordinates. */
-#ifdef MTK_TPD_CHIPONE
-	if (!tpd_is_focaltech) {
-#endif
-#if TPD_X_OFFSET
-		x += TPD_X_OFFSET;
-#endif
-#if TPD_X_WRAP
-		x %= TPD_PANEL_WIDTH;
-		if (x < 0)
-			x += TPD_PANEL_WIDTH;
-#endif
-#if defined(TPD_Y_SCALE_NUM) && defined(TPD_Y_SCALE_DEN)
-		y = (y * TPD_Y_SCALE_NUM) / TPD_Y_SCALE_DEN;
-#endif
-#if TPD_Y_OFFSET
-		y += TPD_Y_OFFSET;
-#endif
-#if TPD_Y_WRAP
-		y %= TPD_PANEL_HEIGHT;
-		if (y < 0)
-			y += TPD_PANEL_HEIGHT;
-#endif
-#ifdef MTK_TPD_CHIPONE
-	}
 #endif
 
 	*px = x;
