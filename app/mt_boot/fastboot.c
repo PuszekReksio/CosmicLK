@@ -65,6 +65,7 @@ extern int get_off_mode_charge_status(void);  // FIXME!!! #include <xxx.h>      
 #include "sec_unlock.h"
 #endif
 #include <platform/boot_mode.h>
+#include <platform/ram_console.h>
 #define MAX_RSP_SIZE 64
 /* MAX_USBFS_BULK_SIZE: if use USB3 QMU GPD mode: cannot exceed 63 * 1024 */
 #define MAX_USBFS_BULK_SIZE (16 * 1024)
@@ -1043,6 +1044,7 @@ int fastboot_init(void *base, unsigned size)
 	thread_t *thr;
 	int ret;
 	static char dl_max_str[11];  // Take NULL and leading 0x into account. SCRATCH_SIZE must be <= 32-bits
+	static char ramoops_str[16];
 
 	dprintf(ALWAYS, "fastboot_init()\n");
 
@@ -1081,6 +1083,7 @@ int fastboot_init(void *base, unsigned size)
 	fastboot_register("reboot-bootloader", cmd_reboot_bootloader, TRUE, FALSE);
 	fastboot_register("reboot-recovery",cmd_reboot_recovery, TRUE, FALSE);
 	fastboot_register("reboot-fastboot",cmd_reboot_fastboot, TRUE, FALSE);
+	fastboot_register("reboot-system",cmd_reboot_system, TRUE, FALSE);
 
 	fastboot_publish("product", PROJECT);
 	fastboot_publish("kernel", "lk");
@@ -1107,6 +1110,18 @@ int fastboot_init(void *base, unsigned size)
 	/*LXO: Download related command*/
 	fastboot_register("download:", cmd_download, TRUE, FALSE);
 	fastboot_publish("max-download-size", dl_max_str);
+	fastboot_publish("max-fetch-size", "0x100000");
+	{
+		u32 ramoops_addr, ramoops_size, console_size, pmsg_size;
+
+		ramoops_size = 0;
+		if (ram_console_pstore_info_safe(&ramoops_addr, &ramoops_size,
+		                                 &console_size, &pmsg_size))
+			snprintf(ramoops_str, sizeof(ramoops_str), "0x%X", ramoops_size);
+		else
+			snprintf(ramoops_str, sizeof(ramoops_str), "0x0");
+		fastboot_publish("partition-size:ramoops", ramoops_str);
+	}
 	/*LXO: END!Download related command*/
 
 	fastboot_oem_register();

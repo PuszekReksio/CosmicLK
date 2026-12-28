@@ -17,6 +17,7 @@
 #include <platform/timer.h>
 #include <platform/ram_console.h>
 #include <dev/udc.h>
+#include <dev/mrdump.h>
 #include "../../platform/common/boot_menu/lock_store.h"
 #include "../../platform/common/boot_menu/nova_gfx.h"
 #ifdef MTK_TPD_SUPPORT
@@ -852,6 +853,84 @@ static void cmd_oem_ramoops_hex(const char *arg, void *data, unsigned sz)
 	fastboot_okay("");
 }
 
+static void cmd_fetch_ramoops(const char *arg, void *data, unsigned sz)
+{
+	u32 addr = 0, size = 0, console_size = 0, pmsg_size = 0;
+	u32 off = 0, req_len = 0, len = 0, done = 0;
+	const char *colon;
+	char *endp;
+	char msg[60];
+	char hdr[16];
+	const unsigned char *p;
+	int ret;
+
+	(void)data;
+	(void)sz;
+
+	while (arg && *arg == ' ')
+		arg++;
+	if (!arg || !*arg) {
+		fastboot_fail("unknown partition");
+		return;
+	}
+	colon = strchr(arg, ':');
+	if ((colon ? (u32)(colon - arg) : (u32)strlen(arg)) != 7 ||
+	    strncmp(arg, "ramoops", 7)) {
+		fastboot_fail("unknown partition");
+		return;
+	}
+	if (colon && colon[1]) {
+		off = (u32)strtoul(colon + 1, &endp, 0);
+		if (endp && *endp == ':')
+			req_len = (u32)strtoul(endp + 1, NULL, 0);
+	}
+
+	if (!ram_console_pstore_info_safe(&addr, &size, &console_size, &pmsg_size)) {
+		fastboot_fail("no pstore");
+		return;
+	}
+	if (off >= size) {
+		fastboot_fail("offset out of range");
+		return;
+	}
+	len = req_len == 0 ? size - off :
+		(req_len < size - off ? req_len : size - off);
+	if (len == 0) {
+		fastboot_fail("empty range");
+		return;
+	}
+	if (len > 0x100000) {
+		fastboot_fail("fetch too large");
+		return;
+	}
+
+	snprintf(msg, sizeof(msg), "ramoops fetch off=0x%08x len=0x%08x",
+		 off, len);
+	fastboot_info(msg);
+
+	snprintf(hdr, sizeof(hdr), "DATA%08x", len);
+	ret = usb_write_with_timeout(hdr, strlen(hdr), 5000);
+	if (ret != (int)strlen(hdr)) {
+		fastboot_fail("usb write failed");
+		return;
+	}
+
+	p = (const unsigned char *)(unsigned long)addr + off;
+	while (done < len) {
+		u32 chunk = len - done;
+
+		if (chunk > 16384)
+			chunk = 16384;
+		ret = usb_write_with_timeout((void *)(p + done), chunk, 5000);
+		if (ret != (int)chunk) {
+			fastboot_fail("usb write failed");
+			return;
+		}
+		done += chunk;
+	}
+	fastboot_okay("");
+}
+
 static void cmd_oem_novalk_backlight(const char *arg, void *data, unsigned sz)
 {
 	char msg[48];
@@ -964,6 +1043,7 @@ static void cmd_oem_help(const char *arg, void *data, unsigned sz)
 	fastboot_info("  oem ramoops [bytes]");
 	fastboot_info("  oem ramoops-info");
 	fastboot_info("  oem ramoops-hex [off] [bytes]");
+	fastboot_info("  fetch ramoops[:off:size]   download pstore (binary)");
 	fastboot_info("  oem cat");
 	fastboot_info("  oem help");
 	fastboot_okay("");
@@ -1000,6 +1080,7 @@ void fastboot_oem_register(void)
 	fastboot_register("oem ramoops", cmd_oem_ramoops, TRUE, FALSE);
 	fastboot_register("oem ramoops-info", cmd_oem_ramoops_info, TRUE, FALSE);
 	fastboot_register("oem ramoops-hex", cmd_oem_ramoops_hex, TRUE, FALSE);
+	fastboot_register("fetch:", cmd_fetch_ramoops, TRUE, FALSE);
 	fastboot_register("oem cat", cmd_oem_cat, TRUE, FALSE);
 	fastboot_register("oem help", cmd_oem_help, TRUE, FALSE);
 }

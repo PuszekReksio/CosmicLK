@@ -13,6 +13,7 @@
 #include <platform/mt_gpt.h>
 #include <platform/ram_console.h>
 #include <dev/udc.h>
+#include <dev/mrdump.h>
 #ifdef MTK_TPD_SUPPORT
 #include <dev/tpd.h>
 #endif
@@ -321,6 +322,90 @@ static void cmd_oem_ramoops_hex(const char *arg, void *data, unsigned sz)
 	fastboot_okay("");
 }
 
+static void cmd_fetch_ramoops(const char *arg, void *data, unsigned sz)
+{
+	u32 addr = 0, size = 0, console_size = 0, pmsg_size = 0;
+	u32 off = 0, len = 0, chunk, done;
+	unsigned char *p;
+	const char *sep;
+	char *end;
+	char msg[48];
+	char hdr[16];
+	int ret;
+
+	(void)data;
+	(void)sz;
+
+	while (arg && *arg == ' ')
+		arg++;
+	if (!arg || !*arg) {
+		fastboot_fail("unknown partition");
+		return;
+	}
+	sep = strchr(arg, ':');
+	if (!sep)
+		sep = arg + strlen(arg);
+	if ((u32)(sep - arg) != 7 || strncmp(arg, "ramoops", 7)) {
+		fastboot_fail("unknown partition");
+		return;
+	}
+	if (*sep == ':') {
+		sep++;
+		if (*sep) {
+			off = (u32)strtoul(sep, &end, 0);
+			sep = end;
+			if (*sep == ':') {
+				sep++;
+				if (*sep)
+					len = (u32)strtoul(sep, NULL, 0);
+			}
+		}
+	}
+
+	if (!ram_console_pstore_info_safe(&addr, &size, &console_size,
+					   &pmsg_size)) {
+		fastboot_fail("no pstore");
+		return;
+	}
+	if (off >= size) {
+		fastboot_fail("offset out of range");
+		return;
+	}
+	if (len == 0 || len > size - off)
+		len = size - off;
+	if (len == 0) {
+		fastboot_fail("empty range");
+		return;
+	}
+	if (len > 0x100000) {
+		fastboot_fail("fetch too large");
+		return;
+	}
+
+	snprintf(msg, sizeof(msg), "ramoops fetch off=0x%08x len=0x%08x",
+		 (unsigned)off, (unsigned)len);
+	fastboot_info(msg);
+
+	snprintf(hdr, sizeof(hdr), "DATA%08x", (unsigned)len);
+	ret = usb_write_with_timeout(hdr, strlen(hdr), 5000);
+	if (ret != (int)strlen(hdr)) {
+		fastboot_fail("usb write failed");
+		return;
+	}
+	p = (unsigned char *)(unsigned long)addr + off;
+	for (done = 0; done < len; done += chunk) {
+		chunk = len - done;
+		if (chunk > 16384)
+			chunk = 16384;
+		ret = usb_write_with_timeout(p + done, chunk, 5000);
+		if (ret != (int)chunk) {
+			fastboot_fail("usb write failed");
+			return;
+		}
+	}
+	fastboot_okay("");
+}
+
 void fastboot_oem_register(void)
 {
 	fastboot_register("oem cosmic-info", cmd_oem_novalk_info, TRUE, FALSE);
@@ -331,4 +416,5 @@ void fastboot_oem_register(void)
 	fastboot_register("oem ramoops", cmd_oem_ramoops, TRUE, FALSE);
 	fastboot_register("oem ramoops-info", cmd_oem_ramoops_info, TRUE, FALSE);
 	fastboot_register("oem ramoops-hex", cmd_oem_ramoops_hex, TRUE, FALSE);
+	fastboot_register("fetch:", cmd_fetch_ramoops, TRUE, FALSE);
 }

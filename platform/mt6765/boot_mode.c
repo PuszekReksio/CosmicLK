@@ -337,6 +337,15 @@ void boot_mode_select(void)
 	 * and charger-only boots returned from the block above, so this point
 	 * is only reached on a normal power-on.
 	 */
+	{
+		char *skip_menu = get_env("cosmic_skip_menu");
+		if (skip_menu && !strcmp(skip_menu, "1")) {
+			if (set_env("cosmic_skip_menu", "0") != 0)
+				dprintf(INFO, "cosmic_skip_menu clear failed!\n");
+			dprintf(CRITICAL, "[COSMIC] skip boot menu (fastboot reboot system)\n");
+			return;
+		}
+	}
 	if (g_boot_mode == NORMAL_BOOT) {
 		dprintf(CRITICAL, "[BOOTMENU] power-on: showing boot menu\n");
 		mtk_wdt_disable();

@@ -40,6 +40,7 @@ void cmd_reboot(const char *arg, void *data, unsigned sz);
 void cmd_reboot_bootloader(const char *arg, void *data, unsigned sz);
 void cmd_reboot_recovery(const char *arg, void *data, unsigned sz);
 void cmd_reboot_fastboot(const char *arg, void *data, unsigned sz);
+void cmd_reboot_system(const char *arg, void *data, unsigned sz);
 void cmd_download(const char *arg, void *data, unsigned sz);
 void cmd_overwirte_cmdline(const char *arg, void *data, unsigned sz);
 void cmd_continue(const char *arg, void *data, unsigned sz);
