@@ -86,7 +86,7 @@ static int g_touch_ok;
 static struct nova_rect g_cards[BOOT_MENU_ENTRIES];
 static u32 *g_shine_bg;
 static int g_shine_idx = -1, g_shine_dirty, g_shine_alloc;
-static unsigned long g_shine_last;
+static u32 g_shine_last_idx;
 #define SHINE_PERIOD_MS	2600u
 #define SHINE_SWEEP_MS	1100u
 #define SHINE_HALF_W	110
@@ -313,9 +313,8 @@ static void menu_shine_tick(int select)
 			menu_shine_clean(r);
 		return;
 	}
-	if (get_timer(g_shine_last) < 11)
+	if (!gfx_frame_due(&g_shine_last_idx))
 		return;
-	g_shine_last = get_timer(0);
 
 	ph = get_timer(0) % SHINE_PERIOD_MS;
 	if (ph >= SHINE_SWEEP_MS) {

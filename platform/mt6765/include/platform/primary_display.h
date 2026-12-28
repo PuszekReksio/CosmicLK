@@ -199,6 +199,7 @@ UINT32 DISP_GetActiveWidth(void);
 int disp_hal_allocate_framebuffer(unsigned int pa_start, unsigned int pa_end, unsigned int* va, unsigned int* mva);
 int primary_display_is_video_mode(void);
 int primary_display_get_vsync_interval(void);
+int primary_display_wait_for_vsync_timeout(int timeout_ms);
 int primary_display_setbacklight(unsigned int level);
 int primary_display_is_lcm_connected(void);
 #ifdef MTK_ROUND_CORNER_SUPPORT

@@ -11,6 +11,8 @@
 #include "nova_gfx.h"
 
 extern int get_bat_volt(int times);
+extern int primary_display_get_vsync_interval(void);
+extern int primary_display_wait_for_vsync_timeout(int timeout_ms);
 extern kal_bool pmic_chrdet_status(void);
 
 static const struct nova_theme g_themes[NOVALK_THEME_COUNT] = {
@@ -298,21 +300,100 @@ void gfx_restore_rect_stride(int x, int y, int w, int h, const u32 *buf, int str
 	gfx_mark_dirty(y0, y1);
 }
 
+/* Shared frame clock: measured once from the panel vsync (centi-Hz). */
+static u32 g_fperiod_us;
+static u32 g_fperiod_ms;
+static unsigned g_stat_presents;
+static unsigned g_stat_vsync_waits;
+static unsigned g_stat_vsync_timeouts;
+static unsigned g_stat_max_present_ms;
+static u32 g_last_sync_idx;
+
+u32 gfx_frame_period_ms(void)
+{
+	int fps_centi;
+
+	if (!g_fperiod_us) {
+		fps_centi = primary_display_get_vsync_interval();
+		if (fps_centi >= 5000 && fps_centi <= 20000)
+			g_fperiod_us = (u32)(100000000 / fps_centi);
+		else
+			g_fperiod_us = 11000u;
+		g_fperiod_ms = g_fperiod_us / 1000u;
+	}
+	return g_fperiod_ms;
+}
+
+u32 gfx_frame_index(void)
+{
+	(void)gfx_frame_period_ms();
+	return (u32)(((u64)get_timer(0) * 1000u) / g_fperiod_us);
+}
+
+int gfx_frame_due(u32 *last_idx)
+{
+	u32 idx = gfx_frame_index();
+
+	if (idx != *last_idx) {
+		*last_idx = idx;
+		return 1;
+	}
+	return 0;
+}
+
+unsigned gfx_present_count(void)
+{
+	return g_stat_presents;
+}
+
+unsigned gfx_vsync_waits(void)
+{
+	return g_stat_vsync_waits;
+}
+
+unsigned gfx_vsync_timeouts(void)
+{
+	return g_stat_vsync_timeouts;
+}
+
+unsigned gfx_max_present_ms(void)
+{
+	return g_stat_max_present_ms;
+}
+
 void gfx_present(void)
 {
 	int y0, y1;
+	unsigned long t0;
+	unsigned dt;
 
 	if (g_w <= 0 || g_h <= 0 || !g_fb)
 		return;
 	if (g_dirty_y0 >= g_dirty_y1)
 		return;
 
+	t0 = get_timer(0);
 	y0 = g_dirty_y0;
 	y1 = g_dirty_y1;
 	g_dirty_y0 = g_h;
 	g_dirty_y1 = 0;
 
 	if (g_shadow && g_bpp == 4u && !g_direct) {
+		/* Sync this frame's copy to vsync, once per frame index.
+		 * A full-screen present (>256 dirty rows) never waits; a
+		 * timeout still presents (no blocking). */
+		if ((u32)(y1 - y0) <= 256u) {
+			u32 idx = gfx_frame_index();
+
+			if (idx != g_last_sync_idx) {
+				int ret = primary_display_wait_for_vsync_timeout((int)gfx_frame_period_ms());
+
+				g_stat_vsync_waits++;
+				if (ret <= 0)
+					g_stat_vsync_timeouts++;
+				g_last_sync_idx = idx;
+			}
+		}
 		if (g_fb_stride == (unsigned int)g_w) {
 			memcpy(g_fb + (size_t)y0 * (size_t)g_w,
 			       g_shadow + (size_t)y0 * (size_t)g_w,
@@ -327,6 +408,10 @@ void gfx_present(void)
 	}
 
 	video_flush_region(y0, y1 - y0);
+	g_stat_presents++;
+	dt = (unsigned)get_timer(t0);
+	if (dt > g_stat_max_present_ms)
+		g_stat_max_present_ms = dt;
 }
 
 void gfx_present_full(void)
@@ -686,6 +771,7 @@ static void draw_soft_orb(int cx, int cy, int rad, u32 col, int max_a)
 static u32 *g_glow_bg;
 static int g_glow_cx, g_glow_cy, g_glow_star, g_glow_dirty;
 static unsigned long g_glow_last;
+static u32 g_glow_last_idx;
 
 static void draw_glow(int cx, int cy, unsigned long now, int star)
 {
@@ -729,7 +815,7 @@ void gfx_glow_tick(void)
 		}
 		return;
 	}
-	if (get_timer(g_glow_last) < 11)
+	if (!gfx_frame_due(&g_glow_last_idx))
 		return;
 	g_glow_last = get_timer(0);
 	gfx_restore_rect(g_glow_cx - GLOW_BOX / 2, g_glow_cy - GLOW_BOX / 2,

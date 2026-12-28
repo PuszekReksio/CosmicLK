@@ -112,6 +112,7 @@ struct novalk_prefs {
 	u16 boot_vib_ms;
 	u8  boot_cat_anim;
 	u8  title_glow;
+#define NOVALK_COINS_UNLIMITED 9999u
 	u16 coins_total __attribute__((packed));
 };
 

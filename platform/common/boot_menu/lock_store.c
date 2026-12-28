@@ -139,6 +139,9 @@ static void prefs_sanitize(struct novalk_prefs *p)
 		p->boot_cat_anim = 0;
 	if (p->title_glow > NOVALK_GLOW_OFF)
 		p->title_glow = 0;
+	/* Sesion ilimitada (umbral NOVALK_COINS_UNLIMITED) efimera: nunca se persiste; al reiniciar vuelve a 0 (en RAM de sesion se conserva). */
+	if (p->coins_total >= NOVALK_COINS_UNLIMITED)
+		p->coins_total = 0;
 }
 
 static void prefs_pack_into(struct lock_rec *rec, const struct novalk_prefs *p)

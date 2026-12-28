@@ -58,7 +58,7 @@ static int g_xfer_state;
 static u64 g_xfer_done;
 static u64 g_xfer_total;
 static ulong g_xfer_t0;
-static ulong g_xfer_last_paint;
+static u32 g_xfer_last_idx;
 static unsigned g_xfer_final_ms;
 static unsigned g_xfer_final_speed10;
 static char g_xfer_msg[40];
@@ -125,10 +125,15 @@ static u32 *g_fb_scene_bg;	/* malloc'd snapshot, kept for life */
 static unsigned g_fb_scene_phase_ms;
 static unsigned g_fb_scene_cycle;
 static int g_fb_scene_hit;
-static ulong g_fb_scene_last_paint;
+static u32 g_fb_scene_last_idx;
 
 static u16 g_fb_coins;
 static unsigned g_fb_coins_dirty;
+
+#define FB_COIN_POP_MS	300u
+#define FB_STAR_STEP_MS	90u
+static ulong g_fb_coin_pop_t0;	/* 0 = inactive */
+static int g_fb_coin_pop_shown;	/* latch: last painted frame was a pop */
 
 /* Previous-frame dirty-rect state for the bbox redraw in fb_scene_tick(). */
 static struct nova_rect g_fb_prev_cat;
@@ -219,17 +224,86 @@ static int fb_rect_contains(const struct nova_rect *outer, const struct nova_rec
 	       inner->y + inner->h <= outer->y + outer->h;
 }
 
+/* Virtual key outside the table: ghost before idx 0, extrapolated past the end. */
+static int fb_cat_key(const int *tab, int k)
+{
+	if (k < 0)
+		return 2 * tab[0] - tab[1];
+	if (k >= FB_SCENE_TICKS)
+		return tab[FB_SCENE_TICKS - 1] +
+		       (k - (FB_SCENE_TICKS - 1)) *
+		       (tab[FB_SCENE_TICKS - 1] - tab[FB_SCENE_TICKS - 2]);
+	return tab[k];
+}
+
+/* Catmull-Rom (Hermite, tangents (P[i+1]-P[i-1])/2) clamped to the segment. */
+static int fb_cat_interp(const int *tab, int idx, int frac)
+{
+	int p_m1 = fb_cat_key(tab, idx - 1);
+	int p0 = tab[idx];
+	int p1 = (idx == FB_SCENE_TICKS - 1) ? p0 : tab[idx + 1];
+	int p2 = fb_cat_key(tab, idx + 2);
+	int m0 = p1 - p_m1;	/* doubled tangents */
+	int m1 = p2 - p0;
+	long long f = frac;
+	long long f2 = f * f;
+	long long f3 = f2 * f;
+	long long h00 = 2 * f3 - 300 * f2 + 1000000LL;
+	long long h10 = f3 - 200 * f2 + 10000 * f;
+	long long h01 = -2 * f3 + 300 * f2;
+	long long h11 = f3 - 100 * f2;
+	long long v = (h00 * p0 + h01 * p1) * 2 + h10 * m0 + h11 * m1;
+	int r = (int)(v / 2000000LL);
+	int lo = p0 < p1 ? p0 : p1;
+	int hi = p0 < p1 ? p1 : p0;
+
+	if (r < lo)
+		r = lo;
+	if (r > hi)
+		r = hi;
+	return r;
+}
+
 static void fb_cat_pos(int idx, int frac, int *x, int *rise, int *pose)
 {
-	int nidx = (idx + 1) % FB_SCENE_TICKS;
-	int x0 = fb_cat_x[idx], x1 = fb_cat_x[nidx];
-	int r0 = fb_cat_rise[idx], r1 = fb_cat_rise[nidx];
-
-	if (idx == FB_SCENE_TICKS - 1)
-		x1 = x0; /* wrap: already offscreen right, don't sweep back */
-	*x = x0 + (x1 - x0) * frac / 100;
-	*rise = r0 + (r1 - r0) * frac / 100;
+	/* idx 27 stays flat: p1 == p0 there, never sweep back to the wrap key. */
+	*x = fb_cat_interp(fb_cat_x, idx, frac);
+	*rise = fb_cat_interp(fb_cat_rise, idx, frac);
 	*pose = fb_cat_pose[idx];
+}
+
+/* Smoothstep (s = t*t*(3-2*t)) interpolation between two keys, clamped outside. */
+static int fb_interp_ss(int p, int t0, int v0, int t1, int v1)
+{
+	int den, num, s_num, s_den;
+
+	if (p <= t0)
+		return v0;
+	if (p >= t1)
+		return v1;
+	den = t1 - t0;
+	num = p - t0;
+	s_num = num * num * (3 * den - 2 * num);
+	s_den = den * den * den;
+	return (v0 * (s_den - s_num) + v1 * s_num) / s_den;
+}
+
+/* Linear interpolation between two keys, clamped outside. */
+static int fb_interp_lin(int p, int t0, int v0, int t1, int v1)
+{
+	if (p <= t0)
+		return v0;
+	if (p >= t1)
+		return v1;
+	return (v0 * (t1 - p) + v1 * (p - t0)) / (t1 - t0);
+}
+
+/* Crouch bump inside the pose-2 interval: keys (500,0) (550,5) (600,0). */
+static int fb_crouch_dy(int p_ciclo)
+{
+	if (p_ciclo < 550)
+		return fb_interp_ss(p_ciclo, 500, 0, 550, 5);
+	return fb_interp_ss(p_ciclo, 550, 5, 600, 0);
 }
 
 /* Sprite box [catx-13, catx+45) x [caty, caty+48), clipped to the scene. */
@@ -696,55 +770,85 @@ static void fb_coins_flush(void)
 		g_fb_coins_dirty = 0;
 }
 
+static const u32 fb_rainbow_pal[6] = { 0xFF0000, 0xFFFF00, 0x00FF00,
+				    0x00FFFF, 0x0000FF, 0xFF00FF };
+
 static u32 fb_rainbow_color(ulong now_ms)
 {
-	static const u32 pal[6] = { 0xFF0000, 0xFFFF00, 0x00FF00,
-				    0x00FFFF, 0x0000FF, 0xFF00FF };
 	unsigned hue = (unsigned)((now_ms / 15u) % 360u);
 	unsigned s = hue / 60u;
 	unsigned f = hue % 60u;
 
-	return gfx_lerp_color(pal[s], pal[(s + 1u) % 6u], (int)f, 60);
+	return gfx_lerp_color(fb_rainbow_pal[s], fb_rainbow_pal[(s + 1u) % 6u], (int)f, 60);
 }
 
-static void fb_draw_infinity(int cx, int cy, u32 col)
+static void fb_draw_infinity(int cx, int cy, u32 col, int off, int rad, int halfdy)
 {
-	gfx_draw_circle(cx - 9, cy, 8, 3, col);
-	gfx_draw_circle(cx + 9, cy, 8, 3, col);
-	gfx_draw_line(cx - 9, cy - 5, cx + 9, cy + 5, 3, col);
-	gfx_draw_line(cx - 9, cy + 5, cx + 9, cy - 5, 3, col);
+	gfx_draw_circle(cx - off, cy, rad, 3, col);
+	gfx_draw_circle(cx + off, cy, rad, 3, col);
+	gfx_draw_line(cx - off, cy - halfdy, cx + off, cy + halfdy, 3, col);
+	gfx_draw_line(cx - off, cy + halfdy, cx + off, cy - halfdy, 3, col);
 }
 
-static void fb_draw_counter(const struct nova_rect *sr, ulong now)
+static void fb_draw_counter(const struct nova_rect *sr, ulong phase_ms, ulong now)
 {
 	char buf[16];
 	int rx = sr->x + sr->w - 16;
 	int y = sr->y + 8;
+	int pop = 0;
+	int env = 0;
+	u32 fg = 0xFFD76A;
 
-	snprintf(buf, sizeof(buf), "%u", (unsigned)g_fb_coins);
-	if (g_fb_coins < 9999) {
-		int tw = gfx_text_width(2, buf);
-		int cx = rx - tw - 18;
-		int cy = y + 16;
+	if (g_fb_coin_pop_t0) {
+		ulong e = now - g_fb_coin_pop_t0;
 
-		gfx_fill_circle(cx, cy, 10, 0xFFC93C);
-		gfx_draw_circle(cx, cy, 6, 2, 0xB97E10);
-		gfx_draw_text(rx - tw + 1, y + 1, 2, 0x050810, buf);
-		gfx_draw_text_right(rx, y, 2, 0xFFD76A, buf);
+		if (e < FB_COIN_POP_MS) {
+			pop = 1;
+			env = (int)((FB_COIN_POP_MS - e) * 1000u / FB_COIN_POP_MS);
+		}
+	}
+	if (pop)
+		fg = gfx_lerp_color(0xFFD76A, 0xFFF6C8, env, 1000);
+
+	if (g_fb_coins < NOVALK_COINS_UNLIMITED) {
+		snprintf(buf, sizeof(buf), "%u", (unsigned)g_fb_coins);
+		int tw2 = gfx_text_width(2, buf);
+		int tw3 = pop ? gfx_text_width(3, buf) : tw2;
+		int scale = (pop && g_fb_coins < NOVALK_COINS_UNLIMITED && env > 500) ? 3 : 2;
+		int lift = (pop && g_fb_coins < NOVALK_COINS_UNLIMITED) ? -(env * 4) / 1000 : 0;
+		int top = y + lift;
+		int tw = (scale == 3) ? tw3 : tw2;
+		int cx = rx - tw2 - 18 -
+			 (pop ? (scale == 3 ? (tw3 - tw2) :
+					 (tw3 - tw2) * env / 500) : 0);
+		int cy = top + 16;
+		int r = pop ? 10 + (env * 4) / 1000 : 10;
+
+		gfx_fill_circle(cx, cy, r, 0xFFC93C);
+		gfx_draw_circle(cx, cy, r - 4, 2, 0xB97E10);
+		gfx_draw_text_shadow(rx - tw, top, scale, fg, buf);
 	} else {
-		int tw = gfx_text_width(2, buf);
+		int off = 9 + (env * 3) / 1000;
+		int rad = 8 + (env * 2) / 1000;
+		int halfdy = 5 + (env * 2) / 1000;
 
-		fb_draw_infinity(rx - 17, sr->y + 24, fb_rainbow_color(now));
-		gfx_draw_text(rx - tw + 1, y + 31, 2, 0x050810, buf);
-		gfx_draw_text_right(rx, y + 30, 2, 0xFFD76A, buf);
+		fb_draw_infinity(rx - 17, sr->y + 24, fb_rainbow_color(phase_ms),
+				 off, rad, halfdy);
 	}
 }
 
 /* Own pixel cat, ~44x48. pose: 0 idle, 1 blink, 2 crouch, 3 jump, 4 fall, 5 run. */
-static void fb_draw_jumper(int x, int y, int pose)
+static void fb_draw_jumper(int x, int y, int pose, int dy, ulong phase_ms)
 {
 	u32 fur = 0xE8913A, cream = 0xFFE8C7, dark = 0x7C4A21, pink = 0xFF9FB2;
-	int dy = (pose == 2) ? 5 : 0;
+
+	if (g_fb_coins >= NOVALK_COINS_UNLIMITED) {
+		unsigned step = (unsigned)((phase_ms / FB_STAR_STEP_MS) % 6u);
+		fur = fb_rainbow_pal[step];
+		pink = fb_rainbow_pal[(step + 3u) % 6u];
+		cream = gfx_lerp_color(pink, 0xFFFFFF, 650, 1000);
+		dark = gfx_lerp_color(fur, 0x140B06, 700, 1000);
+	}
 
 	/* tail (streams back/down when airborne) */
 	if (pose == 3 || pose == 4 || pose == 5) {
@@ -830,31 +934,64 @@ static void fb_draw_ground_clip(const struct nova_rect *sr, const struct nova_re
 	fb_fill_rect_clip(sr->x + 5 * sr->w / 6, sr->y + 198, 14, 4, 0x33241A, d);
 }
 
-static void fb_draw_block_coin(const struct nova_rect *sr, int idx)
+static void fb_draw_block_coin(const struct nova_rect *sr, int p_ciclo)
 {
 	int bx, by, bdy, ccx, qw;
 
 	bx = sr->x + 152;
-	bdy = (idx == 10) ? -8 : (idx == 11) ? -3 : 0;
+	if (p_ciclo < 1050)
+		bdy = fb_interp_ss(p_ciclo, 1000, 0, 1050, -8);
+	else if (p_ciclo < 1150)
+		bdy = fb_interp_ss(p_ciclo, 1050, -8, 1150, -3);
+	else
+		bdy = fb_interp_ss(p_ciclo, 1150, -3, 1250, 0);
 	by = sr->y + 40 + bdy;
 	ccx = bx + 28;
 
 	/* coin: pops out on impact, spins, then sparkles away */
-	if (idx == 10 || idx == 11) {
-		int cy = sr->y + ((idx == 10) ? 26 : 20);
+	if (p_ciclo >= 1000 && p_ciclo < 1400) {
+		if (p_ciclo < 1300) {
+			int cy_off, cy, rx;
 
-		gfx_fill_circle(ccx, cy, 13, 0xFFC93C);
-		gfx_draw_circle(ccx, cy, 9, 2, 0xB97E10);
-		gfx_fill_circle(ccx - 4, cy - 4, 3, 0xFFF3D6);
-	} else if (idx == 12) {
-		int cy = sr->y + 18;
+			if (p_ciclo < 1060)
+				cy_off = fb_interp_ss(p_ciclo, 1000, 34, 1060, 27);
+			else if (p_ciclo < 1150)
+				cy_off = fb_interp_ss(p_ciclo, 1060, 27, 1150, 21);
+			else
+				cy_off = fb_interp_ss(p_ciclo, 1150, 21, 1250, 18);
+			cy = sr->y + cy_off;
+			if (p_ciclo < 1150)
+				rx = fb_interp_lin(p_ciclo, 1000, 13, 1150, 7);
+			else
+				rx = fb_interp_lin(p_ciclo, 1150, 7, 1300, 2);
 
-		gfx_fill_rect(ccx - 5, cy - 11, 10, 22, 0xFFC93C);
-		gfx_fill_circle(ccx, cy - 11, 5, 0xFFC93C);
-		gfx_fill_circle(ccx, cy + 11, 5, 0xFFC93C);
-		gfx_fill_rect(ccx - 1, cy - 13, 2, 26, 0xB97E10);
-	} else if (idx == 13) {
-		gfx_draw_star_accent(ccx, sr->y + 18, 11, 0xFFD76A);
+			if (rx >= 10) {
+				gfx_fill_circle(ccx, cy, 13, 0xFFC93C);
+				gfx_draw_circle(ccx, cy, 9, 2, 0xB97E10);
+				gfx_fill_circle(ccx - 4, cy - 4, 3, 0xFFF3D6);
+			} else if (rx >= 4) {
+				/* Vertical capsule, diameter kept at 26 like the circle. */
+				int end = 13 - rx;
+
+				gfx_fill_rect(ccx - rx, cy - end, 2 * rx, 2 * end,
+					      0xFFC93C);
+				gfx_fill_circle(ccx, cy - end, rx, 0xFFC93C);
+				gfx_fill_circle(ccx, cy + end, rx, 0xFFC93C);
+				gfx_fill_rect(ccx - 1, cy - 13, 2, 26, 0xB97E10);
+			} else {
+				gfx_fill_rect(ccx - 5, cy - 11, 10, 22, 0xFFC93C);
+				gfx_fill_circle(ccx, cy - 11, 5, 0xFFC93C);
+				gfx_fill_circle(ccx, cy + 11, 5, 0xFFC93C);
+				gfx_fill_rect(ccx - 1, cy - 13, 2, 26, 0xB97E10);
+			}
+		} else {
+			int srad = (p_ciclo < 1350) ?
+				   (p_ciclo - 1300) * 11 / 50 :
+				   (1400 - p_ciclo) * 11 / 50;
+
+			if (srad > 0)
+				gfx_draw_star_accent(ccx, sr->y + 18, srad, 0xFFD76A);
+		}
 	}
 
 	/* '?' block */
@@ -869,23 +1006,25 @@ static void fb_draw_block_coin(const struct nova_rect *sr, int idx)
 }
 
 /* Full-frame wrapper (D = whole scene), used for the initial draw in show(). */
-static void fb_draw_scene(int idx, int frac, ulong now)
+static void fb_draw_scene(int idx, int frac, ulong phase_ms, ulong now)
 {
 	struct nova_rect sr = g_fb_scene_r;
 	struct nova_rect d = sr;
 	struct nova_rect counter_r = { sr.x + sr.w - 170, sr.y, 170, 72 };
 	struct nova_rect cat;
 	int catx, rise, pose;
+	int p_ciclo = idx * 100 + frac;
 
 	fb_cat_pos(idx, frac, &catx, &rise, &pose);
 	cat = fb_cat_bbox(catx, rise);
 
 	fb_draw_ground_clip(&sr, &d);
-	fb_draw_block_coin(&sr, idx);
+	fb_draw_block_coin(&sr, p_ciclo);
 	if (fb_rect_contains(&d, &counter_r))
-		fb_draw_counter(&sr, now);
+		fb_draw_counter(&sr, phase_ms, now);
 	if (fb_rect_contains(&d, &cat))
-		fb_draw_jumper(sr.x + catx, sr.y + 186 - 48 - rise, pose);
+		fb_draw_jumper(sr.x + catx, sr.y + 186 - 48 - rise, pose,
+			       fb_crouch_dy(p_ciclo), phase_ms);
 }
 
 static void fb_scene_tick(ulong now)
@@ -898,6 +1037,8 @@ static void fb_scene_tick(ulong now)
 	int enabled, idx, frac;
 	int catx, rise, pose, fase;
 	int need_counter, counter_pass;
+	int p_ciclo, pop_active, pop_finish;
+	u32 prev_idx;
 	unsigned cyc;
 
 	if (!g_fb_scene_ok || !g_fb_scene_bg)
@@ -916,7 +1057,9 @@ static void fb_scene_tick(ulong now)
 			g_fb_scene_phase_ms = 0;
 			g_fb_scene_cycle = 0;
 			g_fb_scene_hit = 0;
-			g_fb_scene_last_paint = 0;
+			g_fb_scene_last_idx = gfx_frame_index();
+			g_fb_coin_pop_t0 = 0;
+			g_fb_coin_pop_shown = 0;
 		}
 		return;
 	}
@@ -926,26 +1069,30 @@ static void fb_scene_tick(ulong now)
 		g_fb_scene_phase_ms = 0;
 		g_fb_scene_cycle = 0;
 		g_fb_scene_hit = 0;
-		g_fb_scene_last_paint = 0;
+		g_fb_scene_last_idx = gfx_frame_index();
+		g_fb_coin_pop_t0 = 0;
+		g_fb_coin_pop_shown = 0;
 		/* Force a full frame on the first paint after toggling on. */
 		g_fb_prev_cat_ok = 0;
 		g_fb_prev_coins = -1;
 		g_fb_prev_phase = -2;
 	}
 
-	if (g_busy || g_xfer_state != FB_XFER_IDLE)
+	if (g_busy || g_xfer_state != FB_XFER_IDLE) {
+		/* Register idx without advancing phase: no catch-up after busy. */
+		g_fb_scene_last_idx = gfx_frame_index();
 		return;
+	}
 
-	/* 90 Hz: at most one painted frame per 11 ms (fb_xfer_can_paint pattern). */
-	if (g_fb_scene_last_paint && (now - g_fb_scene_last_paint) < 11u)
+	/* One painted frame per vsync period; phase advances by frame-index delta. */
+	prev_idx = g_fb_scene_last_idx;
+	if (!gfx_frame_due(&g_fb_scene_last_idx))
 		return;
-	g_fb_scene_last_paint = now ? now : 1u;
 
 	if (g_fb_coins_dirty >= 100u)
 		fb_coins_flush();
 
-	/* Phase advances only on painted frames: no catch-up after a gate. */
-	g_fb_scene_phase_ms += 11u;
+	g_fb_scene_phase_ms += (g_fb_scene_last_idx - prev_idx) * gfx_frame_period_ms();
 	cyc = g_fb_scene_phase_ms / (FB_SCENE_TICKS * 100u);
 	if (cyc != g_fb_scene_cycle) {
 		g_fb_scene_cycle = cyc;
@@ -953,25 +1100,31 @@ static void fb_scene_tick(ulong now)
 	}
 	idx = (int)((g_fb_scene_phase_ms / 100u) % FB_SCENE_TICKS);
 	frac = (int)(g_fb_scene_phase_ms % 100u);
+	p_ciclo = idx * 100 + frac;
 
 	if (idx >= 10 && !g_fb_scene_hit) {
 		g_fb_scene_hit = 1;
 		if (g_fb_coins < 0xFFFFu) {
 			g_fb_coins++;
 			g_fb_coins_dirty++;
+			g_fb_coin_pop_t0 = now ? now : 1;
 		}
-		if (g_fb_coins_dirty >= 100u)
+		if (g_fb_coins_dirty >= 100u || g_fb_coins == NOVALK_COINS_UNLIMITED)
 			fb_coins_flush();
 	}
 
 	fb_cat_pos(idx, frac, &catx, &rise, &pose);
 	cur = fb_cat_bbox(catx, rise);
 	d = g_fb_prev_cat_ok ? fb_rect_union(g_fb_prev_cat, cur) : sr;
-	fase = (idx >= 10 && idx <= 13) ? idx : -1;
+	fase = (p_ciclo >= 1000 && p_ciclo < 1400) ? p_ciclo : -1;
 	if (fase != g_fb_prev_phase || fb_rect_intersects(&d, &block_coin))
 		d = fb_rect_union(d, block_coin);
 
-	need_counter = ((int)g_fb_coins != g_fb_prev_coins || g_fb_coins >= 9999);
+	pop_active = (g_fb_coin_pop_t0 &&
+		      (now - g_fb_coin_pop_t0) < FB_COIN_POP_MS);
+	pop_finish = (g_fb_coin_pop_shown && !pop_active);
+	need_counter = ((int)g_fb_coins != g_fb_prev_coins || g_fb_coins >= NOVALK_COINS_UNLIMITED ||
+			pop_active || pop_finish);
 	counter_pass = need_counter && !fb_rect_contains(&d, &counter_r);
 
 	if (fb_rect_empty(&d) && !counter_pass) {
@@ -988,19 +1141,26 @@ static void fb_scene_tick(ulong now)
 					sr.w);
 		fb_draw_ground_clip(&sr, &d);
 		if (fb_rect_contains(&d, &block_coin))
-			fb_draw_block_coin(&sr, idx);
+			fb_draw_block_coin(&sr, p_ciclo);
 		if (fb_rect_contains(&d, &counter_r))
-			fb_draw_counter(&sr, now);
+			fb_draw_counter(&sr, g_fb_scene_phase_ms, now);
 		if (fb_rect_contains(&d, &cur))
-			fb_draw_jumper(sr.x + catx, sr.y + 186 - 48 - rise, pose);
+			fb_draw_jumper(sr.x + catx, sr.y + 186 - 48 - rise, pose,
+				       fb_crouch_dy(p_ciclo), g_fb_scene_phase_ms);
 	}
 	if (counter_pass) {
 		gfx_restore_rect_stride(counter_r.x, counter_r.y, counter_r.w, counter_r.h,
 					g_fb_scene_bg + (counter_r.y - sr.y) * sr.w +
 					(counter_r.x - sr.x), sr.w);
-		fb_draw_counter(&sr, now);
+		fb_draw_counter(&sr, g_fb_scene_phase_ms, now);
 	}
 	gfx_present();
+	if (pop_active)
+		g_fb_coin_pop_shown = 1;
+	else if (pop_finish) {
+		g_fb_coin_pop_shown = 0;
+		g_fb_coin_pop_t0 = 0;
+	}
 
 	g_fb_prev_cat = cur;
 	g_fb_prev_cat_ok = 1;
@@ -1148,7 +1308,7 @@ void novalk_fastboot_ui_show(void)
 	nova_haptic_set_enabled(prefs.haptics);
 	novalk_backlight_set_percent(prefs.brightness);
 
-	if (gfx_init(0) != 0)
+	if (gfx_init(1) != 0)
 		return;
 
 	t = gfx_theme();
@@ -1242,9 +1402,11 @@ void novalk_fastboot_ui_show(void)
 		g_fb_scene_phase_ms = 0;
 		g_fb_scene_cycle = 0;
 		g_fb_scene_hit = 0;
-		g_fb_scene_last_paint = 0;
+		g_fb_scene_last_idx = gfx_frame_index();
+		g_fb_coin_pop_t0 = 0;
+		g_fb_coin_pop_shown = 0;
 		g_fb_scene_on = novalk_cat_anim_enabled(&prefs);
-		g_fb_coins = prefs.coins_total;
+		{ u16 prev = g_fb_coins; g_fb_coins = prefs.coins_total; if (prev >= NOVALK_COINS_UNLIMITED) g_fb_coins = prev; }
 		g_fb_coins_dirty = 0;
 		g_fb_prev_cat_ok = 0;
 		g_fb_prev_coins = -1;
@@ -1259,7 +1421,7 @@ void novalk_fastboot_ui_show(void)
 				if (g_fb_scene_on) {
 					int catx, rise, pose;
 
-					fb_draw_scene(0, 0, get_timer(0));
+					fb_draw_scene(0, 0, g_fb_scene_phase_ms, get_timer(0));
 					fb_cat_pos(0, 0, &catx, &rise, &pose);
 					g_fb_prev_cat = fb_cat_bbox(catx, rise);
 					g_fb_prev_cat_ok = 1;
@@ -1469,7 +1631,7 @@ void novalk_fastboot_ui_transfer_begin(u64 total)
 		g_xfer_done = 0;
 		g_xfer_total = total;
 		g_xfer_t0 = now;
-		g_xfer_last_paint = 0;
+		g_xfer_last_idx = 0;
 		g_xfer_final_ms = 0;
 		g_xfer_final_speed10 = 0;
 		g_xfer_msg[0] = '\0';
@@ -1501,7 +1663,7 @@ void novalk_fastboot_ui_transfer_begin(u64 total)
 			g_xfer_total_parts = 999;
 		g_xfer_parts_done = 0;
 		g_xfer_t0 = now;
-		g_xfer_last_paint = 0;
+		g_xfer_last_idx = 0;
 		g_xfer_final_ms = 0;
 		g_xfer_final_speed10 = 0;
 		g_xfer_msg[0] = '\0';
@@ -1528,7 +1690,7 @@ void novalk_fastboot_ui_transfer_begin(u64 total)
 	g_xfer_t0 = now;
 	g_xfer_job_t0 = now;
 	g_xfer_job_total = total;
-	g_xfer_last_paint = 0;
+	g_xfer_last_idx = 0;
 	g_xfer_final_ms = 0;
 	g_xfer_final_speed10 = 0;
 	g_xfer_msg[0] = '\0';
@@ -1545,13 +1707,7 @@ void novalk_fastboot_ui_transfer_begin(u64 total)
 
 static int fb_xfer_can_paint(void)
 {
-	ulong now = get_timer(0);
-
-	/* 90 Hz (1000 / 90 = 11.1 ms) for a smooth transfer animation. */
-	if (g_xfer_last_paint && (now - g_xfer_last_paint) < 11u)
-		return 0;
-	g_xfer_last_paint = now ? now : 1u;
-	return 1;
+	return gfx_frame_due(&g_xfer_last_idx);
 }
 
 void novalk_fastboot_ui_transfer_advance(u64 bytes)
