@@ -174,8 +174,19 @@ static void cmd_oem_ramoops(const char *arg, void *data, unsigned sz)
 	if (cap > size)
 		cap = size;
 	p = (const unsigned char *)(unsigned long)addr;
-	p += size - cap;
-	for (i = 0; i < cap; i++) {
+	/* The console zone is not at the end of the pstore region
+	 * (trailing zones are zero-filled), so scan backwards counting
+	 * only printable bytes to find the last cap bytes of log text. */
+	fastboot_info("--- ramoops ---");
+	i = size;
+	while (i > 0 && cap > 0) {
+		unsigned char c = p[i - 1];
+
+		if ((c >= 32 && c <= 126) || c == '\t')
+			cap--;
+		i--;
+	}
+	for (; i < size; i++) {
 		unsigned char c = p[i];
 
 		if (c == '\n' || c == '\r') {
