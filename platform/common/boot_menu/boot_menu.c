@@ -195,7 +195,7 @@ static void menu_draw_dock(int power_armed)
 }
 
 static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int timeout_tot_ms,
-			  int show_diag)
+			  int show_diag, int auto_boot_dest)
 {
 	const struct nova_theme *t = gfx_theme();
 	int nova_w, lk_w, x, i;
@@ -232,7 +232,10 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 		struct nova_rect tr = { g_cards[0].x, g_timer_y, g_cards[0].w, 72 };
 
 		gfx_draw_glass_panel(&tr, 20, 145, 0);
-		snprintf(tb, sizeof(tb), "%s %ds", nova_tr("Auto-booting System in"), sec);
+		snprintf(tb, sizeof(tb), "%s %ds",
+			 nova_tr(auto_boot_dest == NOVALK_AUTOBOOT_FASTBOOT ?
+				 "Auto-booting Fastboot in" :
+				 "Auto-booting System in"), sec);
 		gfx_draw_text_center(g_w / 2, tr.y + 12, 2, 0xFFFFFF, tb);
 		gfx_draw_progress(tr.x + 28, tr.y + 50, tr.w - 56, 10, pct,
 				  t->border, t->accent);
@@ -311,6 +314,8 @@ void boot_menu_select(void)
 	gfx_set_theme(prefs.theme_id);
 	nova_haptic_set_enabled(prefs.haptics);
 	novalk_backlight_set_percent(prefs.brightness);
+	select = (prefs.auto_boot_dest == NOVALK_AUTOBOOT_FASTBOOT) ? 0 :
+		 BOOT_MENU_DEFAULT_ENTRY;
 
 	menu_layout();
 	nova_input_wait_release(g_touch_ok, 1000);
@@ -323,7 +328,7 @@ void boot_menu_select(void)
 	}
 
 	menu_draw_all(select, power_armed, timeout_tot_ms, timeout_tot_ms,
-		      prefs.touch_diag);
+		      prefs.touch_diag, prefs.auto_boot_dest);
 	gfx_present_full();
 	last_tick = get_timer(0);
 
@@ -399,7 +404,7 @@ void boot_menu_select(void)
 					menu_layout();
 					nova_input_wait_release(g_touch_ok, 800);
 					nova_input_init(&in, g_touch_ok);
-					menu_draw_all(select, 0, 0, 0, prefs.touch_diag);
+					menu_draw_all(select, 0, 0, 0, prefs.touch_diag, prefs.auto_boot_dest);
 					gfx_transition_slide(-1);
 					last_tick = get_timer(0);
 					break;
@@ -435,7 +440,9 @@ void boot_menu_select(void)
 		if (timeout_active) {
 			ulong elapsed = get_timer(timeout_start);
 			if ((int)elapsed >= timeout_tot_ms) {
-				select = BOOT_MENU_DEFAULT_ENTRY;
+				select = (prefs.auto_boot_dest ==
+					  NOVALK_AUTOBOOT_FASTBOOT) ? 0 :
+					 BOOT_MENU_DEFAULT_ENTRY;
 				nova_haptic_confirm();
 				break;
 			}
@@ -443,7 +450,8 @@ void boot_menu_select(void)
 				last_tick = get_timer(0);
 				menu_draw_all(select, power_armed,
 					      timeout_tot_ms - (int)elapsed,
-					      timeout_tot_ms, prefs.touch_diag);
+					      timeout_tot_ms, prefs.touch_diag,
+					      prefs.auto_boot_dest);
 				gfx_present();
 				continue;
 			}
@@ -454,7 +462,7 @@ void boot_menu_select(void)
 		}
 
 		if (redraw) {
-			menu_draw_all(select, power_armed, 0, 0, prefs.touch_diag);
+			menu_draw_all(select, power_armed, 0, 0, prefs.touch_diag, prefs.auto_boot_dest);
 			gfx_present();
 		}
 

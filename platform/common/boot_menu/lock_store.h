@@ -77,6 +77,9 @@ int lockstore_cred_valid(int type, const char *cred);
 #define NOVALK_TZ_MAX_MIN	840	/* UTC+14:00 */
 #define NOVALK_TZ_STEP_MIN	30
 #define NOVALK_TZ_DEFAULT_MIN	(-480)	/* UTC-08:00 */
+#define NOVALK_AUTOBOOT_SYSTEM	0
+#define NOVALK_AUTOBOOT_FASTBOOT	1
+#define NOVALK_AUTOBOOT_COUNT	2
 
 struct novalk_prefs {
 	u32 magic;
@@ -96,6 +99,7 @@ struct novalk_prefs {
 	u8  language;
 	u8  boot_slot;
 	u8  esd_disable;
+	u8  auto_boot_dest;
 };
 
 void lockstore_get_prefs(struct novalk_prefs *out);

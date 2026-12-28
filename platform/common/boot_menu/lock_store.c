@@ -87,6 +87,7 @@ static void prefs_set_defaults(struct novalk_prefs *p)
 	p->language = 0;
 	p->boot_slot = 2;
 	p->esd_disable = 0;
+	p->auto_boot_dest = NOVALK_AUTOBOOT_SYSTEM;
 }
 
 static void prefs_sanitize(struct novalk_prefs *p)
@@ -120,6 +121,8 @@ static void prefs_sanitize(struct novalk_prefs *p)
 	if (p->boot_slot > 2)
 		p->boot_slot = 2;
 	p->esd_disable = p->esd_disable ? 1 : 0;
+	if (p->auto_boot_dest >= NOVALK_AUTOBOOT_COUNT)
+		p->auto_boot_dest = NOVALK_AUTOBOOT_SYSTEM;
 }
 
 static void prefs_pack_into(struct lock_rec *rec, const struct novalk_prefs *p)

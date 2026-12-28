@@ -105,6 +105,7 @@ void sram_plat_dbg_info_addr_size(unsigned int *addr, unsigned int *size);
 void sram_log_store_addr_size(unsigned int *addr, unsigned int *size);
 void sram_mrdump_addr_size(unsigned int *addr, unsigned int *size);
 void pstore_addr_size(unsigned int *addr, unsigned int *size);
+int ram_console_pstore_info_safe(u32 *addr, u32 *size, u32 *console_size, u32 *pmsg_size);
 void mrdump_mini_header_addr_size(unsigned int *addr, unsigned int *size);
 void ram_console_dts_written(void *fdt);
 void ram_console_set_dump_step(unsigned int step);

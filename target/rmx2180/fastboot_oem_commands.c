@@ -11,6 +11,7 @@
 #include <platform/mt_rtc.h>
 #include <platform/mtk_wdt.h>
 #include <platform/mt_gpt.h>
+#include <platform/ram_console.h>
 #include <dev/udc.h>
 #ifdef MTK_TPD_SUPPORT
 #include <dev/tpd.h>
@@ -140,6 +141,92 @@ static void cmd_oem_novalk_reboot_menu(const char *arg, void *data, unsigned sz)
 	mtk_arch_reset(1);
 }
 
+static void cmd_oem_ramoops(const char *arg, void *data, unsigned sz)
+{
+	u32 addr = 0, size = 0, console_size = 0, pmsg_size = 0;
+	const unsigned char *p;
+	u32 cap = 32768, i;
+	char line[57];
+	int n = 0, v;
+
+	(void)data;
+	(void)sz;
+
+	while (arg && *arg == ' ')
+		arg++;
+	if (arg && *arg) {
+		v = atoi(arg);
+		if (v != 0) {
+			if (v < 1024)
+				cap = 1024;
+			else if (v > 131072)
+				cap = 131072;
+			else
+				cap = (u32)v;
+		}
+	}
+
+	if (!ram_console_pstore_info_safe(&addr, &size, &console_size, &pmsg_size)) {
+		fastboot_fail("ramoops: no pstore");
+		return;
+	}
+
+	if (cap > size)
+		cap = size;
+	p = (const unsigned char *)(unsigned long)addr;
+	p += size - cap;
+	for (i = 0; i < cap; i++) {
+		unsigned char c = p[i];
+
+		if (c == '\n' || c == '\r') {
+			if (n > 0) {
+				line[n] = '\0';
+				fastboot_info(line);
+				n = 0;
+			}
+			continue;
+		}
+		if (c == '\t')
+			c = ' ';
+		if (c < 32 || c > 126)
+			continue;
+		line[n++] = (char)c;
+		if (n == 56) {
+			line[n] = '\0';
+			fastboot_info(line);
+			n = 0;
+		}
+	}
+	if (n > 0) {
+		line[n] = '\0';
+		fastboot_info(line);
+	}
+	fastboot_okay("");
+}
+
+static void cmd_oem_ramoops_info(const char *arg, void *data, unsigned sz)
+{
+	char msg[60];
+	u32 addr = 0, size = 0, console_size = 0, pmsg_size = 0;
+
+	(void)arg;
+	(void)data;
+	(void)sz;
+
+	if (!ram_console_pstore_info_safe(&addr, &size, &console_size, &pmsg_size)) {
+		fastboot_info("no pstore");
+		fastboot_okay("");
+		return;
+	}
+	snprintf(msg, sizeof(msg), "addr=0x%08x size=0x%08x",
+		 (unsigned)addr, (unsigned)size);
+	fastboot_info(msg);
+	snprintf(msg, sizeof(msg), "console=0x%08x pmsg=0x%08x",
+		 (unsigned)console_size, (unsigned)pmsg_size);
+	fastboot_info(msg);
+	fastboot_okay("");
+}
+
 void fastboot_oem_register(void)
 {
 	fastboot_register("oem cosmic-info", cmd_oem_novalk_info, TRUE, FALSE);
@@ -147,4 +234,6 @@ void fastboot_oem_register(void)
 	fastboot_register("oem battery", cmd_oem_novalk_battery, TRUE, FALSE);
 	fastboot_register("oem backlight", cmd_oem_novalk_backlight, TRUE, FALSE);
 	fastboot_register("oem reboot-menu", cmd_oem_novalk_reboot_menu, TRUE, FALSE);
+	fastboot_register("oem ramoops", cmd_oem_ramoops, TRUE, FALSE);
+	fastboot_register("oem ramoops-info", cmd_oem_ramoops_info, TRUE, FALSE);
 }

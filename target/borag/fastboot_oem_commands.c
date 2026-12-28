@@ -15,6 +15,7 @@
 #include <platform/mtk_wdt.h>
 #include <platform/mt_gpt.h>
 #include <platform/timer.h>
+#include <platform/ram_console.h>
 #include <dev/udc.h>
 #include "../../platform/common/boot_menu/lock_store.h"
 #include "../../platform/common/boot_menu/nova_gfx.h"
@@ -671,6 +672,92 @@ static void cmd_oem_cat(const char *arg, void *data, unsigned sz)
 	fastboot_okay("");
 }
 
+static void cmd_oem_ramoops(const char *arg, void *data, unsigned sz)
+{
+	u32 addr = 0, size = 0, console_size = 0, pmsg_size = 0;
+	const unsigned char *p;
+	u32 cap = 32768, i;
+	char line[57];
+	int n = 0, v;
+
+	(void)data;
+	(void)sz;
+
+	while (arg && *arg == ' ')
+		arg++;
+	if (arg && *arg) {
+		v = atoi(arg);
+		if (v != 0) {
+			if (v < 1024)
+				cap = 1024;
+			else if (v > 131072)
+				cap = 131072;
+			else
+				cap = (u32)v;
+		}
+	}
+
+	if (!ram_console_pstore_info_safe(&addr, &size, &console_size, &pmsg_size)) {
+		fastboot_fail("ramoops: no pstore");
+		return;
+	}
+
+	if (cap > size)
+		cap = size;
+	p = (const unsigned char *)(unsigned long)addr;
+	p += size - cap;
+	for (i = 0; i < cap; i++) {
+		unsigned char c = p[i];
+
+		if (c == '\n' || c == '\r') {
+			if (n > 0) {
+				line[n] = '\0';
+				fastboot_info(line);
+				n = 0;
+			}
+			continue;
+		}
+		if (c == '\t')
+			c = ' ';
+		if (c < 32 || c > 126)
+			continue;
+		line[n++] = (char)c;
+		if (n == 56) {
+			line[n] = '\0';
+			fastboot_info(line);
+			n = 0;
+		}
+	}
+	if (n > 0) {
+		line[n] = '\0';
+		fastboot_info(line);
+	}
+	fastboot_okay("");
+}
+
+static void cmd_oem_ramoops_info(const char *arg, void *data, unsigned sz)
+{
+	char msg[60];
+	u32 addr = 0, size = 0, console_size = 0, pmsg_size = 0;
+
+	(void)arg;
+	(void)data;
+	(void)sz;
+
+	if (!ram_console_pstore_info_safe(&addr, &size, &console_size, &pmsg_size)) {
+		fastboot_info("no pstore");
+		fastboot_okay("");
+		return;
+	}
+	snprintf(msg, sizeof(msg), "addr=0x%08x size=0x%08x",
+		 (unsigned)addr, (unsigned)size);
+	fastboot_info(msg);
+	snprintf(msg, sizeof(msg), "console=0x%08x pmsg=0x%08x",
+		 (unsigned)console_size, (unsigned)pmsg_size);
+	fastboot_info(msg);
+	fastboot_okay("");
+}
+
 static void cmd_oem_novalk_backlight(const char *arg, void *data, unsigned sz)
 {
 	char msg[48];
@@ -780,6 +867,8 @@ static void cmd_oem_help(const char *arg, void *data, unsigned sz)
 #endif
 	fastboot_info("  oem consys [1-4]");
 #endif
+	fastboot_info("  oem ramoops [bytes]");
+	fastboot_info("  oem ramoops-info");
 	fastboot_info("  oem cat");
 	fastboot_info("  oem help");
 	fastboot_okay("");
@@ -813,6 +902,8 @@ void fastboot_oem_register(void)
 #if NOVALK_DEBUG
 	fastboot_register("oem consys", cmd_oem_consys, TRUE, FALSE);
 #endif
+	fastboot_register("oem ramoops", cmd_oem_ramoops, TRUE, FALSE);
+	fastboot_register("oem ramoops-info", cmd_oem_ramoops_info, TRUE, FALSE);
 	fastboot_register("oem cat", cmd_oem_cat, TRUE, FALSE);
 	fastboot_register("oem help", cmd_oem_help, TRUE, FALSE);
 }

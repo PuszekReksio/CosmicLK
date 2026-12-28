@@ -519,6 +519,66 @@ void pstore_addr_size(unsigned int *addr, unsigned int *size)
 	*size = memory_info->pstore_size;
 }
 
+int ram_console_pstore_info_safe(u32 *addr, u32 *size, u32 *console_size, u32 *pmsg_size)
+{
+	struct ram_console_memory_info *memory_info;
+	u32 sram_addr;
+	u32 sram_size;
+	u32 def_type;
+	u32 memory_info_offset;
+
+	if (addr == NULL || size == NULL)
+		return 0;
+	*addr = 0;
+	*size = 0;
+	if (console_size)
+		*console_size = 0;
+	if (pmsg_size)
+		*pmsg_size = 0;
+
+	if (g_boot_arg == NULL)
+		return 0;
+
+	sram_addr = g_boot_arg->ram_console_sram_addr;
+	sram_size = g_boot_arg->ram_console_sram_size;
+	def_type = g_boot_arg->ram_console_def_type;
+	memory_info_offset = g_boot_arg->ram_console_memory_info_offset;
+
+	if (def_type != RAM_CONSOLE_DEF_SRAM && def_type != RAM_CONSOLE_DEF_DRAM)
+		return 0;
+	if (sram_addr == 0 || sram_size == 0)
+		return 0;
+	if (memory_info_offset <= sram_size)
+		return 0;
+
+	memory_info = (struct ram_console_memory_info *)(sram_addr + memory_info_offset);
+	if (memory_info->magic1 != MEM_MAGIC1 || memory_info->magic2 != MEM_MAGIC2)
+		return 0;
+
+	if (memory_info->pstore_addr == 0 || memory_info->pstore_size == 0)
+		return 0;
+
+#ifdef MTK_3LEVEL_PAGETABLE
+	{
+		uint32_t start = ROUNDDOWN(memory_info->pstore_addr, PAGE_SIZE);
+		uint32_t secsize = ROUNDUP(memory_info->pstore_size, PAGE_SIZE);
+
+		if (start >= DRAM_PHY_ADDR) {
+			arch_mmu_map((uint64_t)start, start,
+				     MMU_MEMORY_TYPE_NORMAL_WRITE_BACK | MMU_MEMORY_AP_P_RW_U_NA, secsize);
+		}
+	}
+#endif
+
+	*addr = memory_info->pstore_addr;
+	*size = memory_info->pstore_size;
+	if (console_size)
+		*console_size = memory_info->pstore_console_size;
+	if (pmsg_size)
+		*pmsg_size = memory_info->pstore_pmsg_size;
+	return 1;
+}
+
 void mrdump_mini_header_addr_size(unsigned int *addr, unsigned int *size)
 {
 	struct ram_console_memory_info *memory_info = NULL;

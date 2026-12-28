@@ -34,6 +34,7 @@ extern u64 partition_get_size(int index);
 extern ssize_t partition_read(const char *part_name, off_t offset, u8 *data, size_t size);
 extern const char *get_suffix(void);
 extern int set_active_slot(const char *suffix);
+extern int ram_console_pstore_info_safe(u32 *addr, u32 *size, u32 *console_size, u32 *pmsg_size);
 
 static void app_frame_bg(const char *title, struct nova_rect *back_btn, int touch_ok)
 {
@@ -643,52 +644,79 @@ void nova_app_storage(int touch_ok)
 #define LOG_MAX_LINES	180
 #define LOG_LINE_LEN	76
 
+/* Parse the last 32 KiB of a text buffer into fixed-width lines. */
+static int logs_parse(const char *p, u32 sz, char lines[LOG_MAX_LINES][LOG_LINE_LEN])
+{
+	int total = 0, col = 0;
+	u32 pos = 0;
+
+	if (!p || !sz)
+		return 0;
+	if (sz > 32768u)
+		pos = sz - 32768u;
+
+	while (pos < sz) {
+		char ch = p[pos++];
+
+		if (ch == '\r')
+			continue;
+		if (ch == '\n' || col >= LOG_LINE_LEN - 1) {
+			if (col > 0) {
+				lines[total % LOG_MAX_LINES][col] = '\0';
+				total++;
+				col = 0;
+			}
+			if (ch != '\n' && ch >= 0x20 && ch < 0x7f)
+				lines[total % LOG_MAX_LINES][col++] = ch;
+		} else if (ch >= 0x20 && ch < 0x7f) {
+			lines[total % LOG_MAX_LINES][col++] = ch;
+		}
+	}
+	if (col > 0) {
+		lines[total % LOG_MAX_LINES][col] = '\0';
+		total++;
+	}
+	return total;
+}
+
+static int logs_load(int ramoops, char lines[LOG_MAX_LINES][LOG_LINE_LEN],
+		     int *no_pstore)
+{
+	*no_pstore = 0;
+	if (!ramoops) {
+#ifdef LOG_STORE_SUPPORT
+		u32 addr = current_buf_addr_get();
+		u32 sz = current_buf_pl_lk_log_size_get();
+
+		if (addr >= 0x40000000u && addr < 0xF0000000u && sz > 0 && sz <= 0x200000u)
+			return logs_parse((const char *)(unsigned long)addr, sz, lines);
+#endif
+		return 0;
+	}
+	{
+		u32 addr = 0, size = 0, console_size = 0, pmsg_size = 0;
+
+		if (!ram_console_pstore_info_safe(&addr, &size,
+						   &console_size, &pmsg_size) ||
+		    !addr || !size) {
+			*no_pstore = 1;
+			return 0;
+		}
+		return logs_parse((const char *)(unsigned long)addr, size, lines);
+	}
+}
+
 void nova_app_logs(int touch_ok)
 {
 	static char lines[LOG_MAX_LINES][LOG_LINE_LEN];
 	struct nova_input in;
-	struct nova_rect back_btn, card, btn_up, btn_dn, btn_end;
+	struct nova_rect back_btn, card, btn_up, btn_dn, btn_end, btn_src;
 	int W = gfx_width(), H = gfx_height();
 	int total = 0, top = 0, vis, first = 1;
+	int use_ramoops = 0, no_pstore = 0;
 	int x = 0, y = 0, touching;
 
-#ifdef LOG_STORE_SUPPORT
-	{
-		u32 addr = current_buf_addr_get();
-		u32 sz = current_buf_pl_lk_log_size_get();
-
-		if (addr >= 0x40000000u && addr < 0xF0000000u && sz > 0 && sz <= 0x200000u) {
-			const char *p = (const char *)(unsigned long)addr;
-			u32 pos = 0;
-			int col = 0;
-
-			if (sz > 32768u)
-				pos = sz - 32768u;
-
-			while (pos < sz) {
-				char ch = p[pos++];
-
-				if (ch == '\r')
-					continue;
-				if (ch == '\n' || col >= LOG_LINE_LEN - 1) {
-					if (col > 0) {
-						lines[total % LOG_MAX_LINES][col] = '\0';
-						total++;
-						col = 0;
-					}
-					if (ch != '\n' && ch >= 0x20 && ch < 0x7f)
-						lines[total % LOG_MAX_LINES][col++] = ch;
-				} else if (ch >= 0x20 && ch < 0x7f) {
-					lines[total % LOG_MAX_LINES][col++] = ch;
-				}
-			}
-			if (col > 0) {
-				lines[total % LOG_MAX_LINES][col] = '\0';
-				total++;
-			}
-		}
-	}
-#endif
+	total = logs_load(use_ramoops, lines, &no_pstore);
 
 	card.x = 20;
 	card.y = 160;
@@ -702,6 +730,11 @@ void nova_app_logs(int touch_ok)
 	btn_up.x = 34;
 	btn_dn.x = 34 + 196 + 32;
 	btn_end.x = W - 34 - 196;
+
+	btn_src.w = 168;
+	btn_src.h = 56;
+	btn_src.x = W - 24 - btn_src.w;
+	btn_src.y = NOVA_STATUS_BAR_H + 14;
 
 	{
 		int stored = total > LOG_MAX_LINES ? LOG_MAX_LINES : total;
@@ -717,11 +750,15 @@ void nova_app_logs(int touch_ok)
 		int r;
 
 		app_frame_bg("BOOT LOGS", &back_btn, touch_ok);
+		gfx_draw_button(&btn_src, use_ramoops ? "RAMOOPS" : "LK LOG", 2, 0,
+				use_ramoops, 0);
 		gfx_draw_glass_panel(&card, 22, 215, 0);
 
 		if (stored == 0) {
 			gfx_draw_text_center(W / 2, card.y + card.h / 2 - 16, 2,
-					     t->text_dim, "No RAM boot log available");
+					     no_pstore ? t->warn : t->text_dim,
+					     no_pstore ? "RAMOOPS: NO PSTORE" :
+					     "No RAM boot log available");
 		} else {
 			for (r = 0; r < vis && top + r < stored; r++) {
 				const char *s = lines[(base + top + r) % LOG_MAX_LINES];
@@ -780,6 +817,18 @@ void nova_app_logs(int touch_ok)
 				if (nova_inside(&btn_end, x, y)) {
 					nova_haptic_tick();
 					top = stored > vis ? stored - vis : 0;
+					break;
+				}
+				if (nova_inside(&btn_src, x, y)) {
+					int st;
+
+					nova_haptic_tick();
+					use_ramoops = !use_ramoops;
+					total = logs_load(use_ramoops, lines,
+							    &no_pstore);
+					st = total > LOG_MAX_LINES ?
+						 LOG_MAX_LINES : total;
+					top = st > vis ? st - vis : 0;
 					break;
 				}
 			}
@@ -1298,7 +1347,7 @@ void nova_app_settings(int touch_ok)
 	struct novalk_prefs prefs;
 	struct nova_input in;
 	struct nova_rect back_btn, sw[NOVALK_THEME_COUNT];
-	struct nova_rect slider_r, row_hap, row_tmo, row_diag;
+	struct nova_rect slider_r, row_hap, row_tmo, row_diag, row_ab;
 	struct nova_rect row_fmt, row_tz, sb_card, slider_sb;
 	struct nova_rect toggle_hp, slider_hp, sys_btn;
 	u32 *snap_bl, *snap_hp, *snap_sb;
@@ -1325,12 +1374,13 @@ void nova_app_settings(int touch_ok)
 	slider_r.x = 48; slider_r.y = 492; slider_r.w = W - 96; slider_r.h = 64;
 
 	row_hap.x = 24; row_hap.y = 620; row_hap.w = W - 48; row_hap.h = 194;
-	row_tmo.x = 24; row_tmo.y = 830; row_tmo.w = W - 48; row_tmo.h = 108;
-	row_diag.x = 24; row_diag.y = 948; row_diag.w = W - 48; row_diag.h = 108;
-	row_fmt.x = 24; row_fmt.y = 1066; row_fmt.w = W - 48; row_fmt.h = 108;
-	row_tz.x = 24; row_tz.y = 1184; row_tz.w = W - 48; row_tz.h = 108;
-	sb_card.x = 24; sb_card.y = 1312; sb_card.w = W - 48; sb_card.h = 170;
-	slider_sb.x = 48; slider_sb.y = 1384; slider_sb.w = W - 96; slider_sb.h = 64;
+	row_tmo.x = 24; row_tmo.y = 822; row_tmo.w = W - 48; row_tmo.h = 100;
+	row_diag.x = 24; row_diag.y = 930; row_diag.w = W - 48; row_diag.h = 100;
+	row_ab.x = 24; row_ab.y = 1038; row_ab.w = W - 48; row_ab.h = 100;
+	row_fmt.x = 24; row_fmt.y = 1146; row_fmt.w = W - 48; row_fmt.h = 100;
+	row_tz.x = 24; row_tz.y = 1254; row_tz.w = W - 48; row_tz.h = 100;
+	sb_card.x = 24; sb_card.y = 1362; sb_card.w = W - 48; sb_card.h = 150;
+	slider_sb.x = 48; slider_sb.y = 1434; slider_sb.w = W - 96; slider_sb.h = 64;
 	toggle_hp.x = row_hap.x + row_hap.w - 24 - 90;
 	toggle_hp.y = row_hap.y + 8;
 	toggle_hp.w = 90; toggle_hp.h = 48;
@@ -1409,7 +1459,18 @@ void nova_app_settings(int touch_ok)
 		gfx_draw_toggle(row_diag.x + row_diag.w - 116, row_diag.y + 30,
 				90, 48, prefs.touch_diag);
 
-		gfx_draw_glass_panel(&row_fmt, 24, 180, 0);
+		gfx_draw_glass_panel(&row_ab, 24, 180, 0);
+		gfx_draw_text(row_ab.x + 26, row_ab.y + 22, 2, 0xFFFFFF,
+			      "Auto-Boot Destination");
+		gfx_draw_text(row_ab.x + 26, row_ab.y + 58, 2, t->text_dim,
+			      "Destination when timer expires");
+		snprintf(b, sizeof(b), "%s",
+			 prefs.auto_boot_dest == NOVALK_AUTOBOOT_FASTBOOT ?
+			 "FASTBOOT" : "SYSTEM");
+		gfx_draw_pill(row_ab.x + row_ab.w - 176, row_ab.y + 28, 150, 52,
+			      t->accent, t->bg_top, b, 2);
+
+				gfx_draw_glass_panel(&row_fmt, 24, 180, 0);
 		gfx_draw_text(row_fmt.x + 26, row_fmt.y + 22, 2, 0xFFFFFF, "Clock Format");
 		gfx_draw_text(row_fmt.x + 26, row_fmt.y + 58, 2, t->text_dim,
 			      "12-hour AM/PM or 24-hour");
@@ -1433,7 +1494,7 @@ void nova_app_settings(int touch_ok)
 			gfx_save_rect(sb_card.x, sb_card.y, sb_card.w, sb_card.h, snap_sb);
 		settings_draw_sb(&sb_card, &slider_sb, (int)prefs.status_bar_offset);
 
-		gfx_draw_text_center(W / 2, 1500, 2, t->text_dim,
+		gfx_draw_text_center(W / 2, 1524, 2, t->text_dim,
 				     lockstore_writable() ?
 				     "Settings persist across reboots" :
 				     "Session mode (flash read-only)");
@@ -1517,7 +1578,13 @@ void nova_app_settings(int touch_ok)
 					nova_haptic_tick();
 					lockstore_save_prefs(&prefs);
 					break;
-				} else if (nova_inside(&row_fmt, x, y)) {
+				} else if (nova_inside(&row_ab, x, y)) {
+					prefs.auto_boot_dest = (u8)((prefs.auto_boot_dest + 1) %
+								     NOVALK_AUTOBOOT_COUNT);
+					nova_haptic_tick();
+					lockstore_save_prefs(&prefs);
+					break;
+} else if (nova_inside(&row_fmt, x, y)) {
 					prefs.clock_12h = prefs.clock_12h ? 0 : 1;
 					nova_haptic_tick();
 					lockstore_save_prefs(&prefs);
