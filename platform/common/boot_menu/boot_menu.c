@@ -90,6 +90,7 @@ static int g_brand_y, g_timer_y, g_hint_y;
 
 #define BOOT_SCENE_W	560
 #define BOOT_SCENE_H	210
+#define BOOT_SCENE_TICKS	24
 
 static int g_scene_tick;
 static u32 *g_scene_bg;	/* malloc'd snapshot of the wallpaper under the scene */
@@ -207,21 +208,21 @@ static int boot_scene_rect(struct nova_rect *r)
 {
 	if (g_w < BOOT_SCENE_W)
 		return 0;
-	r->x = (g_w - BOOT_SCENE_W) / 2;
+	r->x = 0;
 	r->y = g_timer_y + 86;
-	r->w = BOOT_SCENE_W;
+	r->w = g_w;
 	r->h = BOOT_SCENE_H;
 	return r->y >= 0 && r->y + BOOT_SCENE_H < g_dock_panel.y - 12;
 }
 
-/* Own pixel cat, ~44x48. pose: 0 idle, 1 blink, 2 crouch, 3 jump, 4 fall. */
+/* Own pixel cat, ~44x48. pose: 0 idle, 1 blink, 2 crouch, 3 jump, 4 fall, 5 run. */
 static void draw_jumper(int x, int y, int pose)
 {
 	u32 fur = 0xE8913A, cream = 0xFFE8C7, dark = 0x7C4A21, pink = 0xFF9FB2;
 	int dy = (pose == 2) ? 5 : 0;
 
 	/* tail (streams back/down when airborne) */
-	if (pose == 3 || pose == 4) {
+	if (pose == 3 || pose == 4 || pose == 5) {
 		gfx_fill_rect(x - 11, y + 30 + dy, 11, 6, fur);
 		gfx_fill_rect(x - 13, y + 30 + dy, 4, 6, cream);
 	} else {
@@ -250,6 +251,11 @@ static void draw_jumper(int x, int y, int pose)
 		gfx_fill_rect(x + 27, y + 40, 8, 8, fur);
 		gfx_fill_rect(x + 9, y + 45, 8, 3, dark);
 		gfx_fill_rect(x + 27, y + 45, 8, 3, dark);
+	} else if (pose == 5) { /* run: foreleg extended, hind tucked */
+		gfx_fill_rect(x + 5, y + 38, 10, 6, fur);
+		gfx_fill_rect(x + 27, y + 40, 13, 6, fur);
+		gfx_fill_rect(x + 5, y + 41, 4, 3, dark);
+		gfx_fill_rect(x + 36, y + 43, 4, 3, dark);
 	} else { /* idle/blink */
 		gfx_fill_rect(x + 10, y + 40, 9, 8, fur);
 		gfx_fill_rect(x + 26, y + 40, 9, 8, fur);
@@ -282,52 +288,55 @@ static void draw_jumper(int x, int y, int pose)
 
 static void draw_boot_scene(int tick)
 {
-	static const int cat_x[16] = {
-		90, 90, 90, 140, 200, 260, 310, 346,
-		346, 320, 270, 220, 190, 160, 120, 90
+	static const int cat_x[BOOT_SCENE_TICKS] = {
+		-30, 20, 60, 90, 90, 90, 140, 200,
+		260, 310, 346, 366, 396, 426, 456, 486,
+		526, 566, 606, 646, 686, 726, 766, 806
 	};
-	static const int cat_rise[16] = {
-		0, 0, 0, 16, 30, 40, 46, 50,
-		38, 26, 14, 5, 0, 0, 0, 0
+	static const int cat_rise[BOOT_SCENE_TICKS] = {
+		0, 0, 0, 0, 0, 0, 16, 30,
+		40, 46, 50, 38, 26, 14, 5, 0,
+		0, 0, 0, 0, 0, 0, 0, 0
 	};
-	static const int cat_pose[16] = {
-		0, 1, 2, 3, 3, 3, 3, 3,
-		4, 4, 4, 4, 2, 0, 0, 0
+	static const int cat_pose[BOOT_SCENE_TICKS] = {
+		5, 4, 5, 0, 1, 2, 3, 3,
+		3, 3, 3, 4, 4, 4, 4, 5,
+		4, 5, 4, 5, 4, 5, 5, 5
 	};
 	struct nova_rect sr;
 	int bx, by, bdy, ccx, qw;
 
-	tick &= 15;
+	tick %= BOOT_SCENE_TICKS;
 	if (!boot_scene_rect(&sr))
 		return;
 
 	/* ground */
-	gfx_fill_rect(sr.x, sr.y + 186, BOOT_SCENE_W, 24, 0x4A3520);
-	gfx_fill_rect(sr.x, sr.y + 186, BOOT_SCENE_W, 8, 0x3FA46A);
-	gfx_fill_rect(sr.x + 60, sr.y + 198, 14, 4, 0x33241A);
-	gfx_fill_rect(sr.x + 300, sr.y + 200, 14, 4, 0x33241A);
-	gfx_fill_rect(sr.x + 470, sr.y + 198, 14, 4, 0x33241A);
+	gfx_fill_rect(sr.x, sr.y + 186, sr.w, 24, 0x4A3520);
+	gfx_fill_rect(sr.x, sr.y + 186, sr.w, 8, 0x3FA46A);
+	gfx_fill_rect(sr.x + sr.w / 6, sr.y + 198, 14, 4, 0x33241A);
+	gfx_fill_rect(sr.x + sr.w / 2, sr.y + 200, 14, 4, 0x33241A);
+	gfx_fill_rect(sr.x + 5 * sr.w / 6, sr.y + 198, 14, 4, 0x33241A);
 
 	bx = sr.x + 340;
-	bdy = (tick == 7) ? -8 : (tick == 8) ? -3 : 0;
+	bdy = (tick == 10) ? -8 : (tick == 11) ? -3 : 0;
 	by = sr.y + 40 + bdy;
 	ccx = bx + 28;
 
 	/* coin: pops out on impact, spins, then sparkles away */
-	if (tick == 7 || tick == 8) {
-		int cy = sr.y + ((tick == 7) ? 26 : 20);
+	if (tick == 10 || tick == 11) {
+		int cy = sr.y + ((tick == 10) ? 26 : 20);
 
 		gfx_fill_circle(ccx, cy, 13, 0xFFC93C);
 		gfx_draw_circle(ccx, cy, 9, 2, 0xB97E10);
 		gfx_fill_circle(ccx - 4, cy - 4, 3, 0xFFF3D6);
-	} else if (tick == 9) {
+	} else if (tick == 12) {
 		int cy = sr.y + 18;
 
 		gfx_fill_rect(ccx - 5, cy - 11, 10, 22, 0xFFC93C);
 		gfx_fill_circle(ccx, cy - 11, 5, 0xFFC93C);
 		gfx_fill_circle(ccx, cy + 11, 5, 0xFFC93C);
 		gfx_fill_rect(ccx - 1, cy - 13, 2, 26, 0xB97E10);
-	} else if (tick == 10) {
+	} else if (tick == 13) {
 		gfx_draw_star_accent(ccx, sr.y + 18, 11, 0xFFD76A);
 	}
 
@@ -397,11 +406,18 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 		struct nova_rect sr;
 
 		if (boot_scene_rect(&sr)) {
+			struct novalk_prefs prefs;
+
 			if (!g_scene_bg)
 				g_scene_bg = (u32 *)malloc((size_t)sr.w * (size_t)sr.h * 4u);
 			if (g_scene_bg)
 				gfx_save_rect(sr.x, sr.y, sr.w, sr.h, g_scene_bg);
-			draw_boot_scene(g_scene_tick);
+			if (select >= 0 && select < BOOT_MENU_ENTRIES &&
+			    ui_entry[select].boot_mode == FASTBOOT) {
+				lockstore_get_prefs(&prefs);
+				if (novalk_cat_anim_enabled(&prefs))
+					draw_boot_scene(g_scene_tick);
+			}
 		}
 	}
 
@@ -609,11 +625,12 @@ void boot_menu_select(void)
 			redraw = 1;
 		}
 
-		if (g_scene_bg && get_timer(last_scene) >= 100) {
+		if (g_scene_bg && ui_entry[select].boot_mode == FASTBOOT &&
+		    novalk_cat_anim_enabled(&prefs) && get_timer(last_scene) >= 100) {
 			struct nova_rect sr;
 
 			last_scene = get_timer(0);
-			scene_tick = (scene_tick + 1) & 15;
+			scene_tick = (scene_tick + 1) % BOOT_SCENE_TICKS;
 			g_scene_tick = scene_tick;
 			if (boot_scene_rect(&sr)) {
 				gfx_restore_rect(sr.x, sr.y, sr.w, sr.h, g_scene_bg);

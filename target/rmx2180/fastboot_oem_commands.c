@@ -1,3 +1,4 @@
+#include <boot_menu.h>
 #include <debug.h>
 #include <reg.h>
 #include <string.h>
@@ -15,6 +16,7 @@
 #include <dev/udc.h>
 #include <dev/mrdump.h>
 #include <env.h>
+#include "../../platform/common/boot_menu/lock_store.h"
 #ifdef MTK_TPD_SUPPORT
 #include <dev/tpd.h>
 #endif
@@ -158,6 +160,53 @@ static void cmd_oem_reboot_system(const char *arg, void *data, unsigned sz)
 	Set_Clr_RTC_PDN1_bit13(false);
 	Set_RTC_Recovery_Mode(false);
 	mtk_arch_reset(1);
+}
+
+static void cmd_oem_cat(const char *arg, void *data, unsigned sz)
+{
+	const char *end;
+	struct novalk_prefs p;
+	int on;
+	int save_ret;
+
+	(void)data;
+	(void)sz;
+
+	while (arg && *arg == ' ')
+		arg++;
+	if (!arg || !*arg) {
+		fastboot_info(" /\\_/\\");
+		fastboot_info("( o.o )  meow");
+		fastboot_info(" > ^ <");
+		novalk_fastboot_ui_cat();
+		fastboot_okay("");
+		return;
+	}
+	end = arg + strlen(arg);
+	while (end > arg && end[-1] == ' ')
+		end--;
+
+	if ((size_t)(end - arg) == 2 && !strncmp(arg, "on", 2))
+		on = 1;
+	else if ((size_t)(end - arg) == 3 && !strncmp(arg, "off", 3))
+		on = 0;
+	else {
+		fastboot_fail("usage: oem cat [on|off]");
+		return;
+	}
+	lockstore_init();
+	lockstore_get_prefs(&p);
+	p.boot_cat_anim = on ? NOVALK_CAT_ANIM_ON : NOVALK_CAT_ANIM_OFF;
+	save_ret = lockstore_save_prefs(&p);
+	if (on)
+		fastboot_info(save_ret ?
+			      "cat anim: ON (session-only)" :
+			      "cat anim: ON");
+	else
+		fastboot_info(save_ret ?
+			      "cat anim: OFF (session-only)" :
+			      "cat anim: OFF");
+	fastboot_okay("");
 }
 
 static void cmd_oem_ramoops(const char *arg, void *data, unsigned sz)
@@ -445,4 +494,5 @@ void fastboot_oem_register(void)
 	fastboot_register("oem ramoops-info", cmd_oem_ramoops_info, TRUE, FALSE);
 	fastboot_register("oem ramoops-hex", cmd_oem_ramoops_hex, TRUE, FALSE);
 	fastboot_register("fetch:", cmd_fetch_ramoops, TRUE, FALSE);
+	fastboot_register("oem cat", cmd_oem_cat, TRUE, FALSE);
 }

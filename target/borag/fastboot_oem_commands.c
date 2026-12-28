@@ -667,10 +667,47 @@ static void cmd_oem_lcm_reinit(const char *arg, void *data, unsigned sz)
 
 static void cmd_oem_cat(const char *arg, void *data, unsigned sz)
 {
-	fastboot_info(" /\\_/\\");
-	fastboot_info("( o.o )  meow");
-	fastboot_info(" > ^ <");
-	novalk_fastboot_ui_cat();
+	const char *end;
+	struct novalk_prefs prefs;
+	int on, r;
+
+	(void)data;
+	(void)sz;
+
+	while (arg && *arg == ' ')
+		arg++;
+	if (!arg || !*arg) {
+		fastboot_info(" /\\_/\\");
+		fastboot_info("( o.o )  meow");
+		fastboot_info(" > ^ <");
+		novalk_fastboot_ui_cat();
+		fastboot_okay("");
+		return;
+	}
+
+	end = arg + strlen(arg);
+	while (end > arg && end[-1] == ' ')
+		end--;
+
+	if ((size_t)(end - arg) == 2 && !strncmp(arg, "on", 2))
+		on = 1;
+	else if ((size_t)(end - arg) == 3 && !strncmp(arg, "off", 3))
+		on = 0;
+	else {
+		fastboot_fail("usage: oem cat [on|off]");
+		return;
+	}
+
+	lockstore_init();
+	lockstore_get_prefs(&prefs);
+	prefs.boot_cat_anim = on ? NOVALK_CAT_ANIM_ON : NOVALK_CAT_ANIM_OFF;
+	r = lockstore_save_prefs(&prefs);
+	if (on)
+		fastboot_info(r == 0 ? "cat anim: ON" :
+				    "cat anim: ON (session-only)");
+	else
+		fastboot_info(r == 0 ? "cat anim: OFF" :
+				    "cat anim: OFF (session-only)");
 	fastboot_okay("");
 }
 
@@ -1072,7 +1109,7 @@ static void cmd_oem_help(const char *arg, void *data, unsigned sz)
 	fastboot_info("  oem ramoops-info");
 	fastboot_info("  oem ramoops-hex [off] [bytes]");
 	fastboot_info("  fetch ramoops[:off:size]   download pstore (binary)");
-	fastboot_info("  oem cat");
+	fastboot_info("  oem cat [on|off]");
 	fastboot_info("  oem help");
 	fastboot_okay("");
 }
