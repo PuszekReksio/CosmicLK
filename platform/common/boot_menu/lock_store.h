@@ -80,6 +80,9 @@ int lockstore_cred_valid(int type, const char *cred);
 #define NOVALK_AUTOBOOT_SYSTEM	0
 #define NOVALK_AUTOBOOT_FASTBOOT	1
 #define NOVALK_AUTOBOOT_COUNT	2
+#define NOVALK_BOOT_VIB_ON	1
+#define NOVALK_BOOT_VIB_OFF	2
+/* boot_vib: 0 = unset (registro viejo) => ON efectivo (comportamiento stock) */
 
 struct novalk_prefs {
 	u32 magic;
@@ -100,6 +103,7 @@ struct novalk_prefs {
 	u8  boot_slot;
 	u8  esd_disable;
 	u8  auto_boot_dest;
+	u8  boot_vib;
 };
 
 void lockstore_get_prefs(struct novalk_prefs *out);

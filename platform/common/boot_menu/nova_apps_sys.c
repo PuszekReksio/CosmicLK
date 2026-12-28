@@ -9,6 +9,7 @@
 #include <platform/mt_gpt.h>
 #include <platform/mt_rtc.h>
 #include <platform/timer.h>
+#include <platform/mt6370_pmu_fled.h>
 #include <target/cust_key.h>
 #include <boot_menu.h>
 #include <log_store_lk.h>
@@ -882,9 +883,11 @@ static void diag_display_test(int touch_ok)
 void nova_app_diag(int touch_ok)
 {
 	struct nova_input in;
-	struct nova_rect back_btn, tabs[3], canvas, btn_lcd, btn_vib, btn_clr;
+	struct nova_rect back_btn, tabs[3], canvas, btn_lcd, btn_vib, btn_torch, btn_clr;
 	int W = gfx_width(), H = gfx_height();
 	int tab = 0, first = 1;
+	int torch_on = 0;
+	unsigned torch_at = 0;
 	int px = -1, py = -1, last_x = -1, last_y = -1;
 	int x = 0, y = 0, touching;
 	ulong last_hw = 0;
@@ -910,6 +913,9 @@ void nova_app_diag(int touch_ok)
 
 	btn_vib.w = W - 96; btn_vib.h = 110;
 	btn_vib.x = 48; btn_vib.y = 740;
+
+	btn_torch.w = W - 96; btn_torch.h = 110;
+	btn_torch.x = 48; btn_torch.y = 870;
 
 	nova_input_init(&in, touch_ok);
 
@@ -972,6 +978,16 @@ void nova_app_diag(int touch_ok)
 			gfx_draw_text(card.x + 28, card.y + 332, 2, 0xFFFFFF, b);
 
 			gfx_draw_button(&btn_vib, "TEST HAPTIC MOTOR", 3, 0, 1, 0);
+
+			gfx_draw_glass_panel(&btn_torch, 26, 180, 0);
+			gfx_draw_text(btn_torch.x + 26, btn_torch.y + 22, 2, 0xFFFFFF,
+				      "FLASHLIGHT");
+			gfx_draw_text(btn_torch.x + 26, btn_torch.y + 58, 2, t->text_dim,
+				      torch_on ?
+				      "ON - tap to turn off (30s auto-off)" :
+				      "OFF - tap to turn on");
+			gfx_draw_toggle(btn_torch.x + btn_torch.w - 116,
+					btn_torch.y + 30, 90, 48, torch_on);
 		}
 
 		if (first) {
@@ -984,13 +1000,22 @@ void nova_app_diag(int touch_ok)
 		for (;;) {
 			int ev = nova_input_poll(&in, &x, &y, &touching);
 
-			if (check_back(ev, x, y, &back_btn))
+			if (check_back(ev, x, y, &back_btn)) {
+				if (torch_on) {
+					torch_on = 0;
+					mt6370_fled_torch(0);
+				}
 				return;
+			}
 
 			if (ev & NEV_TAP) {
 				int switched = 0;
 				for (i = 0; i < 3; i++) {
 					if (nova_inside(&tabs[i], x, y) && i != tab) {
+						if (torch_on) {
+							torch_on = 0;
+							mt6370_fled_torch(0);
+						}
 						tab = i;
 						nova_haptic_tick();
 						switched = 1;
@@ -1012,6 +1037,14 @@ void nova_app_diag(int touch_ok)
 				}
 				if (tab == 2 && nova_inside(&btn_vib, x, y)) {
 					nova_haptic_pulse(90);
+				}
+				if (tab == 2 && nova_inside(&btn_torch, x, y)) {
+					torch_on = !torch_on;
+					mt6370_fled_torch(torch_on);
+					if (torch_on)
+						torch_at = get_timer(0);
+					nova_haptic_tick();
+					break;
 				}
 			}
 
@@ -1035,6 +1068,12 @@ void nova_app_diag(int touch_ok)
 			} else if (tab == 0 && !touching) {
 				px = -1;
 				py = -1;
+			}
+
+			if (tab == 2 && torch_on && get_timer(torch_at) > 30000) {
+				torch_on = 0;
+				mt6370_fled_torch(0);
+				break;
 			}
 
 			if (tab == 2 && get_timer(last_hw) >= 150) {
@@ -1143,6 +1182,7 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 {
 	struct nova_input in;
 	struct nova_rect back_btn, lang_card, slot_card, esd_card, esd_toggle;
+	struct nova_rect vib_card, vib_toggle;
 	struct nova_rect lang_btn[3], slot_btn[2];
 	const char *suf;
 	int W = gfx_width();
@@ -1158,6 +1198,10 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 	esd_toggle.x = esd_card.x + esd_card.w - 116;
 	esd_toggle.y = esd_card.y + 30;
 	esd_toggle.w = 90; esd_toggle.h = 48;
+	vib_card.x = 24; vib_card.y = 1158; vib_card.w = W - 48; vib_card.h = 190;
+	vib_toggle.x = vib_card.x + vib_card.w - 116;
+	vib_toggle.y = vib_card.y + 30;
+	vib_toggle.w = 90; vib_toggle.h = 48;
 	lw = (lang_card.w - 48 - 2 * gap) / 3;
 	sw = (slot_card.w - 48 - gap) / 2;
 	for (i = 0; i < 3; i++) {
@@ -1242,6 +1286,16 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 		gfx_draw_toggle(esd_toggle.x, esd_toggle.y, esd_toggle.w,
 				esd_toggle.h, prefs->esd_disable);
 
+		gfx_draw_glass_panel(&vib_card, 26, 180, 0);
+		gfx_draw_text(vib_card.x + 26, vib_card.y + 22, 2, 0xFFFFFF,
+			      "Boot Vibration");
+		gfx_draw_text(vib_card.x + 26, vib_card.y + 58, 2, t->text_dim,
+			      "Vibrate on power-on (stock)");
+		gfx_draw_text(vib_card.x + 26, vib_card.y + 130, 2, t->text_dim,
+			      "Requires Haptic Motor on");
+		gfx_draw_toggle(vib_toggle.x, vib_toggle.y, vib_toggle.w,
+				vib_toggle.h, prefs->boot_vib != NOVALK_BOOT_VIB_OFF);
+
 		gfx_draw_text_center(W / 2, 1500, 2, t->text_dim,
 				     lockstore_writable() ?
 				     "Settings persist across reboots" :
@@ -1264,6 +1318,18 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 
 			if (ev & NEV_TAP) {
 				int hit = 0;
+
+				if (nova_inside(&vib_card, x, y)) {
+					prefs->boot_vib =
+						(prefs->boot_vib == NOVALK_BOOT_VIB_OFF) ?
+						NOVALK_BOOT_VIB_ON : NOVALK_BOOT_VIB_OFF;
+					lockstore_save_prefs(prefs);
+					if (prefs->boot_vib != NOVALK_BOOT_VIB_OFF)
+						nova_haptic_pulse(90);
+					else
+						nova_haptic_tick();
+					break;
+				}
 
 				if (nova_inside(&esd_card, x, y)) {
 					prefs->esd_disable = prefs->esd_disable ? 0 : 1;

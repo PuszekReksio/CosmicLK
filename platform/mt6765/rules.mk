@@ -461,6 +461,10 @@ endif
 
 endif
 
+ifeq ($(MTK_MT6370_PMU_CHARGER_SUPPORT),yes)
+	OBJS += $(LOCAL_DIR)/mt6370_pmu_fled.o
+endif
+
 #DUMMY_AP :=yes
 ifeq ($(DUMMY_AP),yes)
 OBJS +=$(LOCAL_DIR)/dummy_ap.o

@@ -36,6 +36,8 @@
 
 extern kal_bool pmic_chrdet_status(void);
 extern void mt_set_serial_num(void);
+extern int mtk_wdt_boot_check(void);
+extern bool rtc_2sec_boot_check(void);
 
 struct boot_menu_entry {
 	u8 boot_mode;
@@ -314,6 +316,9 @@ void boot_menu_select(void)
 	gfx_set_theme(prefs.theme_id);
 	nova_haptic_set_enabled(prefs.haptics);
 	novalk_backlight_set_percent(prefs.brightness);
+	/* stock power-on vibration; skip on warm reboots */
+	if (prefs.boot_vib != NOVALK_BOOT_VIB_OFF && prefs.haptics && prefs.haptic_level && !rtc_2sec_boot_check() && mtk_wdt_boot_check() == WDT_NOT_WDT_REBOOT)
+		nova_haptic_pulse(90);
 	select = (prefs.auto_boot_dest == NOVALK_AUTOBOOT_FASTBOOT) ? 0 :
 		 BOOT_MENU_DEFAULT_ENTRY;
 
