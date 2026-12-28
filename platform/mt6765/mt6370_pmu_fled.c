@@ -1,9 +1,14 @@
 #include <platform/mt_typedefs.h>
-#include <platform/mt_i2c.h>
 #include <platform/errno.h>
 #include <platform/mt_gpt.h>
 #include <platform/mt6370_pmu_fled.h>
 #include <printf.h>
+
+/* BORAG_VOLDN_FASTBOOT is defined only in project/borag.mk (borag-only gate). */
+#ifdef BORAG_VOLDN_FASTBOOT
+#include <platform/mt_gpio.h>
+#else
+#include <platform/mt_i2c.h>
 
 #define MT6370_FLED_FLEDEN		0x7E
 #define MT6370_FLED_TORCH_EN	0x08
@@ -97,9 +102,33 @@ static int mt6370_fled_init(void)
 
 	return 0;
 }
+#endif /* BORAG_VOLDN_FASTBOOT */
 
+/*
+ * Borag: the flash LED is an OCP8135B (boost, no I2C, current set by
+ * RM/RF resistors), driven by GPIO151 (ENF, flash enable) and GPIO90
+ * (ENM, movie/torch enable) per cust_mt6765_camera.dtsi. The MT6370
+ * FLED1 channel has no LED wired on borag, so it cannot drive the
+ * torch there. No PWM: ENF=0 with ENM held high is the OCP8135B
+ * movie-mode continuous state (kernel torch uses ENM PWM duty 12;
+ * 100% duty here is the GPIO-only equivalent).
+ */
 int mt6370_fled_torch(int on)
 {
+#ifdef BORAG_VOLDN_FASTBOOT
+	if (on) {
+		mt_set_gpio_mode(GPIO151, GPIO_MODE_00);
+		mt_set_gpio_dir(GPIO151, GPIO_DIR_OUT);
+		mt_set_gpio_out(GPIO151, 0);
+		mt_set_gpio_mode(GPIO90, GPIO_MODE_00);
+		mt_set_gpio_dir(GPIO90, GPIO_DIR_OUT);
+		mt_set_gpio_out(GPIO90, 1);
+	} else {
+		mt_set_gpio_out(GPIO90, 0);
+		mt_set_gpio_out(GPIO151, 0);
+	}
+	return 0;
+#else
 	static int inited;
 	int ret;
 
@@ -134,4 +163,5 @@ int mt6370_fled_torch(int on)
 	}
 
 	return 0;
+#endif
 }

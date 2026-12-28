@@ -275,10 +275,21 @@ void boot_menu_select(void)
 	int timeout_active = 0;
 	ulong timeout_start = 0;
 	ulong last_tick = 0;
+	int last_sec = -1;
 	int x = 0, y = 0, touching;
 	int i;
 
 	dprintf(INFO, "\n[BOOTMENU] CosmicLK V1.1 boot menu\n");
+
+	lockstore_init();
+	lockstore_get_prefs(&prefs);
+	nova_haptic_set_enabled(prefs.haptics);
+	/* stock power-on vibration; skip on warm reboots */
+	if (prefs.boot_vib != NOVALK_BOOT_VIB_OFF && prefs.haptics && prefs.haptic_level && !rtc_2sec_boot_check() && mtk_wdt_boot_check() == WDT_NOT_WDT_REBOOT) {
+		nova_haptic_pulse(90);
+		mdelay(90);
+		nova_haptic_service();
+	}
 
 	/* Touch is the first subsystem brought up for CosmicLK. */
 #ifdef MTK_TPD_SUPPORT
@@ -299,11 +310,8 @@ void boot_menu_select(void)
 	mtk_keypad_init();
 #endif
 
-	lockstore_init();
-	lockstore_get_prefs(&prefs);
 	gfx_set_language(prefs.language);
 	gfx_set_theme(prefs.theme_id);
-	nova_haptic_set_enabled(prefs.haptics);
 	novalk_backlight_set_percent(prefs.brightness);
 
 	if (gfx_init(1) != 0)
@@ -316,9 +324,6 @@ void boot_menu_select(void)
 	gfx_set_theme(prefs.theme_id);
 	nova_haptic_set_enabled(prefs.haptics);
 	novalk_backlight_set_percent(prefs.brightness);
-	/* stock power-on vibration; skip on warm reboots */
-	if (prefs.boot_vib != NOVALK_BOOT_VIB_OFF && prefs.haptics && prefs.haptic_level && !rtc_2sec_boot_check() && mtk_wdt_boot_check() == WDT_NOT_WDT_REBOOT)
-		nova_haptic_pulse(90);
 	select = (prefs.auto_boot_dest == NOVALK_AUTOBOOT_FASTBOOT) ? 0 :
 		 BOOT_MENU_DEFAULT_ENTRY;
 
@@ -341,7 +346,7 @@ void boot_menu_select(void)
 		int ev = nova_input_poll(&in, &x, &y, &touching);
 		int redraw = 0;
 
-		if (ev & (NEV_TAP | NEV_VOLUP | NEV_VOLDN | NEV_PWR)) {
+		if (ev & (NEV_TAP | NEV_PRESS | NEV_VOLUP | NEV_VOLDN | NEV_PWR)) {
 			if (timeout_active) {
 				timeout_active = 0;
 				redraw = 1;
@@ -452,13 +457,18 @@ void boot_menu_select(void)
 				break;
 			}
 			if (get_timer(last_tick) >= 120) {
+				int rem = timeout_tot_ms - (int)elapsed;
+				int sec = rem / 1000;
+
 				last_tick = get_timer(0);
-				menu_draw_all(select, power_armed,
-					      timeout_tot_ms - (int)elapsed,
-					      timeout_tot_ms, prefs.touch_diag,
-					      prefs.auto_boot_dest);
-				gfx_present();
-				continue;
+				if (sec != last_sec) {
+					last_sec = sec;
+					menu_draw_all(select, power_armed, rem,
+						      timeout_tot_ms, prefs.touch_diag,
+						      prefs.auto_boot_dest);
+					gfx_present();
+					continue;
+				}
 			}
 		} else if (get_timer(last_tick) >= 1000) {
 			last_tick = get_timer(0);
