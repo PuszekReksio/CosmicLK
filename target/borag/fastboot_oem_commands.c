@@ -18,6 +18,7 @@
 #include <platform/ram_console.h>
 #include <dev/udc.h>
 #include <dev/mrdump.h>
+#include <env.h>
 #include "../../platform/common/boot_menu/lock_store.h"
 #include "../../platform/common/boot_menu/nova_gfx.h"
 #ifdef MTK_TPD_SUPPORT
@@ -745,6 +746,15 @@ static void cmd_oem_ramoops(const char *arg, void *data, unsigned sz)
 			cap--;
 		start--;
 	}
+	/* Align to a line boundary: the backward scan can stop mid-line
+	 * (or at the ring-buffer wrap seam), which would print a leading
+	 * fragment as a garbage first line. */
+	if (start > 0 && start < region && p[base + start - 1] != '\n') {
+		while (start < region && p[base + start] != '\n')
+			start++;
+		if (start < region)
+			start++; /* consume the newline itself */
+	}
 	for (i = start; i < region; i++) {
 		unsigned char c;
 
@@ -919,8 +929,8 @@ static void cmd_fetch_ramoops(const char *arg, void *data, unsigned sz)
 	while (done < len) {
 		u32 chunk = len - done;
 
-		if (chunk > 16384)
-			chunk = 16384;
+		if (chunk > 16383)	/* not a 512 multiple: no trailing ZLP */
+			chunk = 16383;
 		ret = usb_write_with_timeout((void *)(p + done), chunk, 5000);
 		if (ret != (int)chunk) {
 			fastboot_fail("usb write failed");
@@ -966,6 +976,23 @@ static void cmd_oem_novalk_reboot_menu(const char *arg, void *data, unsigned sz)
 	(void)data;
 	(void)sz;
 
+	fastboot_okay("");
+	udc_stop();
+	mdelay(300);
+	Set_Clr_RTC_PDN1_bit13(false);
+	Set_RTC_Recovery_Mode(false);
+	mtk_arch_reset(1);
+}
+
+static void cmd_oem_reboot_system(const char *arg, void *data, unsigned sz)
+{
+	(void)arg;
+	(void)data;
+	(void)sz;
+
+	/* platform-tools rejects "reboot system"/"--no-menu" host-side; this
+	 * oem command is the reachable path to the same skip-menu flag. */
+	set_env("cosmic_skip_menu", "1");
 	fastboot_okay("");
 	udc_stop();
 	mdelay(300);
@@ -1030,6 +1057,7 @@ static void cmd_oem_help(const char *arg, void *data, unsigned sz)
 	fastboot_info("  oem rtc-info");
 	fastboot_info("  oem backlight [1-100]");
 	fastboot_info("  oem reboot-menu");
+	fastboot_info("  oem reboot-system    reboot to system without boot menu");
 	fastboot_info("  oem lcm-info");
 #if NOVALK_DEBUG
 #ifdef MTK_TPD_SUPPORT
@@ -1057,6 +1085,7 @@ void fastboot_oem_register(void)
 	fastboot_register("oem rtc-info", cmd_oem_rtc_info, TRUE, FALSE);
 	fastboot_register("oem backlight", cmd_oem_novalk_backlight, TRUE, FALSE);
 	fastboot_register("oem reboot-menu", cmd_oem_novalk_reboot_menu, TRUE, FALSE);
+	fastboot_register("oem reboot-system", cmd_oem_reboot_system, TRUE, FALSE);
 #if NOVALK_DEBUG
 #ifdef MTK_TPD_SUPPORT
 	fastboot_register("oem touch-debug", cmd_oem_touch_debug, TRUE, FALSE);

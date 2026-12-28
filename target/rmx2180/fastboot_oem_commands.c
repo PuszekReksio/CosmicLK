@@ -14,6 +14,7 @@
 #include <platform/ram_console.h>
 #include <dev/udc.h>
 #include <dev/mrdump.h>
+#include <env.h>
 #ifdef MTK_TPD_SUPPORT
 #include <dev/tpd.h>
 #endif
@@ -142,6 +143,23 @@ static void cmd_oem_novalk_reboot_menu(const char *arg, void *data, unsigned sz)
 	mtk_arch_reset(1);
 }
 
+static void cmd_oem_reboot_system(const char *arg, void *data, unsigned sz)
+{
+	(void)arg;
+	(void)data;
+	(void)sz;
+
+	/* platform-tools rejects "reboot system"/"--no-menu" host-side; this
+	 * oem command is the reachable path to the same skip-menu flag. */
+	set_env("cosmic_skip_menu", "1");
+	fastboot_okay("");
+	udc_stop();
+	mdelay(300);
+	Set_Clr_RTC_PDN1_bit13(false);
+	Set_RTC_Recovery_Mode(false);
+	mtk_arch_reset(1);
+}
+
 static void cmd_oem_ramoops(const char *arg, void *data, unsigned sz)
 {
 	u32 addr = 0, size = 0, console_size = 0, pmsg_size = 0;
@@ -213,6 +231,15 @@ static void cmd_oem_ramoops(const char *arg, void *data, unsigned sz)
 		    ((c >= 32 && c <= 126) || c == '\t'))
 			cap--;
 		start--;
+	}
+	/* Align to a line boundary: the backward scan can stop mid-line
+	 * (or at the ring-buffer wrap seam), which would print a leading
+	 * fragment as a garbage first line. */
+	if (start > 0 && start < region && p[base + start - 1] != '\n') {
+		while (start < region && p[base + start] != '\n')
+			start++;
+		if (start < region)
+			start++; /* consume the newline itself */
 	}
 	for (i = start; i < region; i++) {
 		unsigned char c;
@@ -395,8 +422,8 @@ static void cmd_fetch_ramoops(const char *arg, void *data, unsigned sz)
 	p = (unsigned char *)(unsigned long)addr + off;
 	for (done = 0; done < len; done += chunk) {
 		chunk = len - done;
-		if (chunk > 16384)
-			chunk = 16384;
+		if (chunk > 16383)	/* not a 512 multiple: no trailing ZLP */
+			chunk = 16383;
 		ret = usb_write_with_timeout(p + done, chunk, 5000);
 		if (ret != (int)chunk) {
 			fastboot_fail("usb write failed");
@@ -413,6 +440,7 @@ void fastboot_oem_register(void)
 	fastboot_register("oem battery", cmd_oem_novalk_battery, TRUE, FALSE);
 	fastboot_register("oem backlight", cmd_oem_novalk_backlight, TRUE, FALSE);
 	fastboot_register("oem reboot-menu", cmd_oem_novalk_reboot_menu, TRUE, FALSE);
+	fastboot_register("oem reboot-system", cmd_oem_reboot_system, TRUE, FALSE);
 	fastboot_register("oem ramoops", cmd_oem_ramoops, TRUE, FALSE);
 	fastboot_register("oem ramoops-info", cmd_oem_ramoops_info, TRUE, FALSE);
 	fastboot_register("oem ramoops-hex", cmd_oem_ramoops_hex, TRUE, FALSE);

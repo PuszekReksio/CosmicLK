@@ -71,18 +71,21 @@ function Get-ChunkSha256 {
 
 function Invoke-Fastboot {
     param([string[]]$FbArgs)
-    # Native stderr (fastboot.exe) surfaces as ErrorRecords under 2>&1 in
-    # PS 5.1; keep it non-terminating locally so output is captured as text.
-    $ErrorActionPreference = "Continue"
-    $global:LASTEXITCODE = 0
-    $lines = @()
+    # Capture via temp files: piping native stderr (2>&1) through the PS 5.1
+    # pipeline mangles/hangs on real fastboot.exe output (ErrorRecords).
+    $outTmp = [System.IO.Path]::GetTempFileName()
+    $errTmp = [System.IO.Path]::GetTempFileName()
     try {
-        $lines = @(& $FastbootExe @FbArgs 2>&1 | ForEach-Object { "$_" })
+        $proc = Start-Process -FilePath $FastbootExe -ArgumentList $FbArgs -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outTmp -RedirectStandardError $errTmp
+        $lines = @()
+        $lines += [System.IO.File]::ReadAllLines($outTmp)
+        $lines += [System.IO.File]::ReadAllLines($errTmp)
+        return [PSCustomObject]@{ Lines = $lines; ExitCode = $proc.ExitCode }
     } catch {
         throw ("Failed to run '{0} {1}': {2}" -f $FastbootExe, ($FbArgs -join " "), $_.Exception.Message)
+    } finally {
+        Remove-Item -LiteralPath $outTmp, $errTmp -Force -ErrorAction SilentlyContinue
     }
-    $ec = $global:LASTEXITCODE
-    return [PSCustomObject]@{ Lines = $lines; ExitCode = $ec }
 }
 
 function Get-HexField {
@@ -139,6 +142,9 @@ if ($ListOnly) {
 # ---------------- 1. Ask the bootloader what pstore we have ----------------
 $info = Invoke-Fastboot @("oem", "ramoops-info")
 $infoText = ($info.Lines -join "`n")
+if ($info.ExitCode -ne 0 -or $infoText -match 'FAILED') {
+    throw ("Bootloader did not answer 'oem ramoops-info' (exit {0}): replug USB or reboot into fastboot and retry" -f $info.ExitCode)
+}
 if ($infoText -match 'no pstore') {
     throw "Bootloader reports 'no pstore': no ramoops region exposed (dmesg buffer not enabled?)"
 }
