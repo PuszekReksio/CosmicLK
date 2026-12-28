@@ -436,7 +436,6 @@ restart:
 			gfx_present();
 		}
 
-		gfx_glow_tick();
 		mdelay(8);
 	}
 

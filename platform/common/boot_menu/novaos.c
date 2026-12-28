@@ -154,7 +154,6 @@ static void draw_hero_widget(void)
 
 	gfx_draw_pill(g_hero_r.x + g_hero_r.w - 238, g_hero_r.y + 24, 212, 44,
 		      t->accent_glow, t->accent, "COSMIC OS", 2);
-	gfx_glow_begin(g_hero_r.x + g_hero_r.w - 238 - 20, g_hero_r.y + 24 + 22, 0);
 
 	if (pct < 0)
 		pct = 0;
@@ -392,7 +391,6 @@ int novalk_os_run_ex(int touch_ok)
 			gfx_present();
 		}
 
-		gfx_glow_tick();
 		mdelay(10);
 	}
 }

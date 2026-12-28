@@ -58,22 +58,6 @@ static void app_frame_bg(const char *title, struct nova_rect *back_btn, int touc
 	gfx_draw_text_fit_center(gfx_width() / 2, hy + 5,
 				 gfx_width() - 2 * (back_btn->x + back_btn->w + 12),
 				 3, 0xFFFFFF, 1, title);
-
-	{
-		int max_w = gfx_width() - 2 * (back_btn->x + back_btn->w + 12);
-		int sc = 3;
-		const char *tr = nova_tr(title);
-		int len = tr ? (int)strlen(tr) : 0;
-		int max_ch, tw;
-
-		while (sc > 1 && len * 8 * sc > max_w)
-			sc--;
-		max_ch = max_w / (8 * sc);
-		if (max_ch > 95)
-			max_ch = 95;
-		tw = (len < max_ch ? len : max_ch) * 8 * sc;
-		gfx_glow_begin(gfx_width() / 2 + tw / 2 + 18, hy + 5 + 8 * sc, 0);
-	}
 }
 
 static int check_back(int ev, int x, int y, const struct nova_rect *back_btn)
@@ -277,7 +261,6 @@ void nova_app_info(int touch_ok)
 			info_draw_all(&back_btn, touch_ok);
 			gfx_present();
 		}
-		gfx_glow_tick();
 		mdelay(10);
 	}
 }
@@ -347,7 +330,6 @@ static void storage_inspect_part(const char *name, u64 size, int touch_ok)
 		int ev = nova_input_poll(&in, &x, &y, &touching);
 		if (check_back(ev, x, y, &back_btn))
 			return;
-		gfx_glow_tick();
 		mdelay(10);
 	}
 }
@@ -654,7 +636,6 @@ void nova_app_storage(int touch_ok)
 				gfx_present();
 				gfx_set_direct(0);
 			}
-			gfx_glow_tick();
 			mdelay(dragging ? 1 : 8);
 		}
 	}
@@ -852,7 +833,6 @@ void nova_app_logs(int touch_ok)
 					break;
 				}
 			}
-			gfx_glow_tick();
 			mdelay(10);
 		}
 	}
@@ -1157,7 +1137,6 @@ void nova_app_diag(int touch_ok)
 				last_hw = get_timer(0);
 				break;
 			}
-			gfx_glow_tick();
 			mdelay(8);
 		}
 	}
@@ -1251,7 +1230,6 @@ static void nova_tz_picker(struct novalk_prefs *prefs, int touch_ok)
 					return;
 				}
 			}
-			gfx_glow_tick();
 			mdelay(10);
 		}
 	}
@@ -1582,7 +1560,6 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 								     novalk_boot_vib_level_eff(prefs));
 				}
 			}
-			gfx_glow_tick();
 			mdelay(8);
 		}
 	}
@@ -1644,7 +1621,6 @@ static void nova_glow_page(struct novalk_prefs *prefs, int touch_ok)
 				}
 			}
 
-			gfx_glow_tick();
 			mdelay(8);
 		}
 	}
@@ -2036,7 +2012,6 @@ void nova_app_settings(int touch_ok)
 				}
 			}
 
-			gfx_glow_tick();
 			mdelay(6);
 		}
 	}
@@ -2174,7 +2149,6 @@ void nova_app_wifi(int touch_ok)
 				break;
 			}
 
-			gfx_glow_tick();
 			mdelay(10);
 		}
 	}

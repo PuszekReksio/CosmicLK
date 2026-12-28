@@ -116,7 +116,7 @@ static struct nova_rect g_btn_r[FB_BTN_COUNT];
 
 /* Jumper-cat scene under the buttons (ported from boot_menu.c). */
 #define FB_SCENE_H	210
-#define FB_SCENE_TICKS	24
+#define FB_SCENE_TICKS	28
 
 static struct nova_rect g_fb_scene_r;
 static int g_fb_scene_ok;
@@ -129,6 +129,121 @@ static ulong g_fb_scene_last_paint;
 
 static u16 g_fb_coins;
 static unsigned g_fb_coins_dirty;
+
+/* Previous-frame dirty-rect state for the bbox redraw in fb_scene_tick(). */
+static struct nova_rect g_fb_prev_cat;
+static int g_fb_prev_cat_ok;
+static int g_fb_prev_phase = -2;	/* -1: no coin phase, -2: invalid */
+static int g_fb_prev_coins = -1;	/* -1: invalid */
+
+/* Short hop: crouch close to the block, impact still at idx 10. */
+static const int fb_cat_x[FB_SCENE_TICKS] = {
+	-34, 18, 64, 92, 100, 112, 126, 140,
+	150, 154, 158, 168, 180, 192, 202, 210,
+	264, 318, 372, 426, 480, 534, 588, 642,
+	696, 750, 750, 750
+};
+static const int fb_cat_rise[FB_SCENE_TICKS] = {
+	0, 0, 0, 0, 0, 0, 16, 30,
+	40, 46, 50, 38, 26, 14, 5, 0,
+	0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0
+};
+static const int fb_cat_pose[FB_SCENE_TICKS] = {
+	5, 4, 5, 0, 1, 2, 3, 3,
+	3, 3, 3, 4, 4, 4, 4, 5,
+	4, 5, 4, 5, 4, 5, 4, 5,
+	4, 5, 5, 5
+};
+
+static int fb_rect_empty(const struct nova_rect *r)
+{
+	return r->w <= 0 || r->h <= 0;
+}
+
+static struct nova_rect fb_rect_intersect(struct nova_rect a, struct nova_rect b)
+{
+	struct nova_rect r;
+	int x0 = a.x > b.x ? a.x : b.x;
+	int y0 = a.y > b.y ? a.y : b.y;
+	int x1 = a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w;
+	int y1 = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
+
+	if (x1 <= x0 || y1 <= y0) {
+		r.x = x0;
+		r.y = y0;
+		r.w = 0;
+		r.h = 0;
+		return r;
+	}
+	r.x = x0;
+	r.y = y0;
+	r.w = x1 - x0;
+	r.h = y1 - y0;
+	return r;
+}
+
+static struct nova_rect fb_rect_union(struct nova_rect a, struct nova_rect b)
+{
+	struct nova_rect r;
+	int x0, y0, x1, y1;
+
+	if (fb_rect_empty(&a))
+		return b;
+	if (fb_rect_empty(&b))
+		return a;
+	x0 = a.x < b.x ? a.x : b.x;
+	y0 = a.y < b.y ? a.y : b.y;
+	x1 = a.x + a.w > b.x + b.w ? a.x + a.w : b.x + b.w;
+	y1 = a.y + a.h > b.y + b.h ? a.y + a.h : b.y + b.h;
+	r.x = x0;
+	r.y = y0;
+	r.w = x1 - x0;
+	r.h = y1 - y0;
+	return r;
+}
+
+static int fb_rect_intersects(const struct nova_rect *a, const struct nova_rect *b)
+{
+	if (fb_rect_empty(a) || fb_rect_empty(b))
+		return 0;
+	return a->x < b->x + b->w && b->x < a->x + a->w &&
+	       a->y < b->y + b->h && b->y < a->y + a->h;
+}
+
+static int fb_rect_contains(const struct nova_rect *outer, const struct nova_rect *inner)
+{
+	return !fb_rect_empty(inner) &&
+	       inner->x >= outer->x && inner->y >= outer->y &&
+	       inner->x + inner->w <= outer->x + outer->w &&
+	       inner->y + inner->h <= outer->y + outer->h;
+}
+
+static void fb_cat_pos(int idx, int frac, int *x, int *rise, int *pose)
+{
+	int nidx = (idx + 1) % FB_SCENE_TICKS;
+	int x0 = fb_cat_x[idx], x1 = fb_cat_x[nidx];
+	int r0 = fb_cat_rise[idx], r1 = fb_cat_rise[nidx];
+
+	if (idx == FB_SCENE_TICKS - 1)
+		x1 = x0; /* wrap: already offscreen right, don't sweep back */
+	*x = x0 + (x1 - x0) * frac / 100;
+	*rise = r0 + (r1 - r0) * frac / 100;
+	*pose = fb_cat_pose[idx];
+}
+
+/* Sprite box [catx-13, catx+45) x [caty, caty+48), clipped to the scene. */
+static struct nova_rect fb_cat_bbox(int catx, int rise)
+{
+	struct nova_rect r = g_fb_scene_r;
+	struct nova_rect raw;
+
+	raw.x = r.x + catx - 13;
+	raw.y = r.y + 186 - 48 - rise;
+	raw.w = 58;
+	raw.h = 48;
+	return fb_rect_intersect(raw, r);
+}
 
 static void fb_copy_str(char *out, int out_len, const char *in, int in_len)
 {
@@ -696,63 +811,50 @@ static void fb_draw_jumper(int x, int y, int pose)
 	}
 }
 
-static void fb_draw_scene(int idx, int frac, ulong now)
+static void fb_fill_rect_clip(int x, int y, int w, int h, u32 col,
+			      const struct nova_rect *d)
 {
-	static const int cat_x[FB_SCENE_TICKS] = {
-		-30, 20, 60, 90, 90, 90, 140, 200,
-		260, 310, 346, 366, 396, 426, 456, 486,
-		526, 566, 606, 646, 686, 726, 766, 806
-	};
-	static const int cat_rise[FB_SCENE_TICKS] = {
-		0, 0, 0, 0, 0, 0, 16, 30,
-		40, 46, 50, 38, 26, 14, 5, 0,
-		0, 0, 0, 0, 0, 0, 0, 0
-	};
-	static const int cat_pose[FB_SCENE_TICKS] = {
-		5, 4, 5, 0, 1, 2, 3, 3,
-		3, 3, 3, 4, 4, 4, 4, 5,
-		4, 5, 4, 5, 4, 5, 5, 5
-	};
-	struct nova_rect sr = g_fb_scene_r;
+	struct nova_rect r = { x, y, w, h };
+	struct nova_rect i = fb_rect_intersect(r, *d);
+
+	if (!fb_rect_empty(&i))
+		gfx_fill_rect(i.x, i.y, i.w, i.h, col);
+}
+
+static void fb_draw_ground_clip(const struct nova_rect *sr, const struct nova_rect *d)
+{
+	fb_fill_rect_clip(sr->x, sr->y + 186, sr->w, 24, 0x4A3520, d);
+	fb_fill_rect_clip(sr->x, sr->y + 186, sr->w, 8, 0x3FA46A, d);
+	fb_fill_rect_clip(sr->x + sr->w / 6, sr->y + 198, 14, 4, 0x33241A, d);
+	fb_fill_rect_clip(sr->x + sr->w / 2, sr->y + 200, 14, 4, 0x33241A, d);
+	fb_fill_rect_clip(sr->x + 5 * sr->w / 6, sr->y + 198, 14, 4, 0x33241A, d);
+}
+
+static void fb_draw_block_coin(const struct nova_rect *sr, int idx)
+{
 	int bx, by, bdy, ccx, qw;
-	int nidx = (idx + 1) % FB_SCENE_TICKS;
-	int x0 = cat_x[idx], x1 = cat_x[nidx];
-	int r0 = cat_rise[idx], r1 = cat_rise[nidx];
-	int catxv, risev;
 
-	if (idx == FB_SCENE_TICKS - 1)
-		x1 = x0; /* wrap: already offscreen right, don't sweep back */
-	catxv = x0 + (x1 - x0) * frac / 100;
-	risev = r0 + (r1 - r0) * frac / 100;
-
-	/* ground */
-	gfx_fill_rect(sr.x, sr.y + 186, sr.w, 24, 0x4A3520);
-	gfx_fill_rect(sr.x, sr.y + 186, sr.w, 8, 0x3FA46A);
-	gfx_fill_rect(sr.x + sr.w / 6, sr.y + 198, 14, 4, 0x33241A);
-	gfx_fill_rect(sr.x + sr.w / 2, sr.y + 200, 14, 4, 0x33241A);
-	gfx_fill_rect(sr.x + 5 * sr.w / 6, sr.y + 198, 14, 4, 0x33241A);
-
-	bx = sr.x + 340;
+	bx = sr->x + 152;
 	bdy = (idx == 10) ? -8 : (idx == 11) ? -3 : 0;
-	by = sr.y + 40 + bdy;
+	by = sr->y + 40 + bdy;
 	ccx = bx + 28;
 
 	/* coin: pops out on impact, spins, then sparkles away */
 	if (idx == 10 || idx == 11) {
-		int cy = sr.y + ((idx == 10) ? 26 : 20);
+		int cy = sr->y + ((idx == 10) ? 26 : 20);
 
 		gfx_fill_circle(ccx, cy, 13, 0xFFC93C);
 		gfx_draw_circle(ccx, cy, 9, 2, 0xB97E10);
 		gfx_fill_circle(ccx - 4, cy - 4, 3, 0xFFF3D6);
 	} else if (idx == 12) {
-		int cy = sr.y + 18;
+		int cy = sr->y + 18;
 
 		gfx_fill_rect(ccx - 5, cy - 11, 10, 22, 0xFFC93C);
 		gfx_fill_circle(ccx, cy - 11, 5, 0xFFC93C);
 		gfx_fill_circle(ccx, cy + 11, 5, 0xFFC93C);
 		gfx_fill_rect(ccx - 1, cy - 13, 2, 26, 0xB97E10);
 	} else if (idx == 13) {
-		gfx_draw_star_accent(ccx, sr.y + 18, 11, 0xFFD76A);
+		gfx_draw_star_accent(ccx, sr->y + 18, 11, 0xFFD76A);
 	}
 
 	/* '?' block */
@@ -764,18 +866,38 @@ static void fb_draw_scene(int idx, int frac, ulong now)
 	gfx_fill_rect(bx + 45, by + 45, 5, 5, 0x8A5514);
 	qw = gfx_text_width(2, "?");
 	gfx_draw_text(bx + (56 - qw) / 2, by + 17, 2, 0xFFF3D6, "?");
+}
 
-	/* cat */
-	fb_draw_jumper(sr.x + catxv, sr.y + 186 - 48 - risev,
-		       cat_pose[idx]);
+/* Full-frame wrapper (D = whole scene), used for the initial draw in show(). */
+static void fb_draw_scene(int idx, int frac, ulong now)
+{
+	struct nova_rect sr = g_fb_scene_r;
+	struct nova_rect d = sr;
+	struct nova_rect counter_r = { sr.x + sr.w - 170, sr.y, 170, 72 };
+	struct nova_rect cat;
+	int catx, rise, pose;
 
-	fb_draw_counter(&sr, now);
+	fb_cat_pos(idx, frac, &catx, &rise, &pose);
+	cat = fb_cat_bbox(catx, rise);
+
+	fb_draw_ground_clip(&sr, &d);
+	fb_draw_block_coin(&sr, idx);
+	if (fb_rect_contains(&d, &counter_r))
+		fb_draw_counter(&sr, now);
+	if (fb_rect_contains(&d, &cat))
+		fb_draw_jumper(sr.x + catx, sr.y + 186 - 48 - rise, pose);
 }
 
 static void fb_scene_tick(ulong now)
 {
 	struct novalk_prefs prefs;
+	struct nova_rect sr = g_fb_scene_r;
+	struct nova_rect block_coin = { sr.x + 152, sr.y, 56, 98 };
+	struct nova_rect counter_r = { sr.x + sr.w - 170, sr.y, 170, 72 };
+	struct nova_rect cur, d;
 	int enabled, idx, frac;
+	int catx, rise, pose, fase;
+	int need_counter, counter_pass;
 	unsigned cyc;
 
 	if (!g_fb_scene_ok || !g_fb_scene_bg)
@@ -805,6 +927,10 @@ static void fb_scene_tick(ulong now)
 		g_fb_scene_cycle = 0;
 		g_fb_scene_hit = 0;
 		g_fb_scene_last_paint = 0;
+		/* Force a full frame on the first paint after toggling on. */
+		g_fb_prev_cat_ok = 0;
+		g_fb_prev_coins = -1;
+		g_fb_prev_phase = -2;
 	}
 
 	if (g_busy || g_xfer_state != FB_XFER_IDLE)
@@ -838,10 +964,48 @@ static void fb_scene_tick(ulong now)
 			fb_coins_flush();
 	}
 
-	gfx_restore_rect(g_fb_scene_r.x, g_fb_scene_r.y,
-			 g_fb_scene_r.w, g_fb_scene_r.h, g_fb_scene_bg);
-	fb_draw_scene(idx, frac, now);
+	fb_cat_pos(idx, frac, &catx, &rise, &pose);
+	cur = fb_cat_bbox(catx, rise);
+	d = g_fb_prev_cat_ok ? fb_rect_union(g_fb_prev_cat, cur) : sr;
+	fase = (idx >= 10 && idx <= 13) ? idx : -1;
+	if (fase != g_fb_prev_phase || fb_rect_intersects(&d, &block_coin))
+		d = fb_rect_union(d, block_coin);
+
+	need_counter = ((int)g_fb_coins != g_fb_prev_coins || g_fb_coins >= 9999);
+	counter_pass = need_counter && !fb_rect_contains(&d, &counter_r);
+
+	if (fb_rect_empty(&d) && !counter_pass) {
+		g_fb_prev_cat = cur;
+		g_fb_prev_cat_ok = 1;
+		g_fb_prev_coins = (int)g_fb_coins;
+		g_fb_prev_phase = fase;
+		return;
+	}
+
+	if (!fb_rect_empty(&d)) {
+		gfx_restore_rect_stride(d.x, d.y, d.w, d.h,
+					g_fb_scene_bg + (d.y - sr.y) * sr.w + (d.x - sr.x),
+					sr.w);
+		fb_draw_ground_clip(&sr, &d);
+		if (fb_rect_contains(&d, &block_coin))
+			fb_draw_block_coin(&sr, idx);
+		if (fb_rect_contains(&d, &counter_r))
+			fb_draw_counter(&sr, now);
+		if (fb_rect_contains(&d, &cur))
+			fb_draw_jumper(sr.x + catx, sr.y + 186 - 48 - rise, pose);
+	}
+	if (counter_pass) {
+		gfx_restore_rect_stride(counter_r.x, counter_r.y, counter_r.w, counter_r.h,
+					g_fb_scene_bg + (counter_r.y - sr.y) * sr.w +
+					(counter_r.x - sr.x), sr.w);
+		fb_draw_counter(&sr, now);
+	}
 	gfx_present();
+
+	g_fb_prev_cat = cur;
+	g_fb_prev_cat_ok = 1;
+	g_fb_prev_coins = (int)g_fb_coins;
+	g_fb_prev_phase = fase;
 }
 
 #ifdef MTK_TPD_SUPPORT
@@ -1082,6 +1246,9 @@ void novalk_fastboot_ui_show(void)
 		g_fb_scene_on = novalk_cat_anim_enabled(&prefs);
 		g_fb_coins = prefs.coins_total;
 		g_fb_coins_dirty = 0;
+		g_fb_prev_cat_ok = 0;
+		g_fb_prev_coins = -1;
+		g_fb_prev_phase = -2;
 		if (g_fb_scene_ok) {
 			if (!g_fb_scene_bg)
 				g_fb_scene_bg = (u32 *)malloc((size_t)sr.w * (size_t)sr.h * 4u);
@@ -1089,8 +1256,16 @@ void novalk_fastboot_ui_show(void)
 				g_fb_scene_ok = 0;
 			} else {
 				gfx_save_rect(sr.x, sr.y, sr.w, sr.h, g_fb_scene_bg);
-				if (g_fb_scene_on)
+				if (g_fb_scene_on) {
+					int catx, rise, pose;
+
 					fb_draw_scene(0, 0, get_timer(0));
+					fb_cat_pos(0, 0, &catx, &rise, &pose);
+					g_fb_prev_cat = fb_cat_bbox(catx, rise);
+					g_fb_prev_cat_ok = 1;
+					g_fb_prev_coins = (int)g_fb_coins;
+					g_fb_prev_phase = -1;
+				}
 			}
 		}
 	}

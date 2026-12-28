@@ -3003,7 +3003,6 @@ void gfx_draw_status_bar_ex(const char *title, int touch_ok, const char *clk_ove
 
 	if (title) {
 		gfx_draw_text_center(g_w / 2, 16 + off, 2, t->text_dim, title);
-		gfx_glow_begin(g_w / 2 + gfx_text_width(2, title) / 2 + 18, 32 + off, 0);
 	}
 
 	mv = get_bat_volt(1);

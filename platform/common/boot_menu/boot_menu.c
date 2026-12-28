@@ -9,6 +9,7 @@
 */
 /* MediaTek Inc. (C) 2019. All rights reserved. */
 
+#include <stdlib.h>
 #include <compiler.h>
 #include <debug.h>
 #include <err.h>
@@ -83,6 +84,13 @@ static const struct dock_item g_dock[4] = {
 static int g_w, g_h;
 static int g_touch_ok;
 static struct nova_rect g_cards[BOOT_MENU_ENTRIES];
+static u32 *g_shine_bg;
+static int g_shine_idx = -1, g_shine_dirty, g_shine_alloc;
+static unsigned long g_shine_last;
+#define SHINE_PERIOD_MS	2600u
+#define SHINE_SWEEP_MS	1100u
+#define SHINE_HALF_W	110
+#define SHINE_PEAK_A	100
 static struct nova_rect g_dock_panel;
 static struct nova_rect g_dock_btn[4];
 static int g_brand_y, g_timer_y, g_hint_y;
@@ -204,7 +212,7 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 	int pw, nw, cx;
 
 	gfx_draw_wallpaper();
-	gfx_draw_status_bar("BOOTLOADER", g_touch_ok);
+	gfx_draw_status_bar(NULL, g_touch_ok);
 
 	nova_w = gfx_text_width(5, COSMICLK_BRAND_A);
 	lk_w = gfx_text_width(5, COSMICLK_BRAND_B);
@@ -227,6 +235,21 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 
 	for (i = 0; i < BOOT_MENU_ENTRIES; i++)
 		menu_draw_card(i, i == select);
+
+	if (select >= 0 && select < BOOT_MENU_ENTRIES) {
+		const struct nova_rect *r = &g_cards[select];
+
+		if (!g_shine_bg) {
+			g_shine_bg = (u32 *)malloc((size_t)r->w * (size_t)r->h * 4u);
+			if (g_shine_bg)
+				g_shine_alloc = r->w * r->h;
+		}
+		if (g_shine_bg && r->w * r->h <= g_shine_alloc) {
+			gfx_save_rect(r->x, r->y, r->w, r->h, g_shine_bg);
+			g_shine_idx = select;
+			g_shine_dirty = 0;
+		}
+	}
 
 	if (timeout_tot_ms > 0 && timeout_rem_ms > 0) {
 		char tb[48];
@@ -263,6 +286,93 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 #else
 	(void)show_diag;
 #endif
+}
+
+static void menu_shine_clean(const struct nova_rect *r)
+{
+	gfx_restore_rect(r->x, r->y, r->w, r->h, g_shine_bg);
+	gfx_present();
+	g_shine_dirty = 0;
+}
+
+static void menu_shine_tick(int select)
+{
+	struct novalk_prefs prefs;
+	const struct nova_rect *r;
+	unsigned long ph = 0;
+	int a_peak, cx, y;
+
+	if (!g_shine_bg || g_shine_idx != select ||
+	    select < 0 || select >= BOOT_MENU_ENTRIES)
+		return;
+	r = &g_cards[select];
+
+	lockstore_get_prefs(&prefs);
+	if (!novalk_glow_enabled(&prefs)) {
+		if (g_shine_dirty)
+			menu_shine_clean(r);
+		return;
+	}
+	if (get_timer(g_shine_last) < 11)
+		return;
+	g_shine_last = get_timer(0);
+
+	ph = get_timer(0) % SHINE_PERIOD_MS;
+	if (ph >= SHINE_SWEEP_MS) {
+		if (g_shine_dirty)
+			menu_shine_clean(r);
+		return;
+	}
+
+	if (ph < 180)
+		a_peak = (int)ph * 255 / 180 * SHINE_PEAK_A / 255;
+	else if (ph > 900)
+		a_peak = (int)(SHINE_SWEEP_MS - ph) * 255 / 200 * SHINE_PEAK_A / 255;
+	else
+		a_peak = SHINE_PEAK_A;
+	if (a_peak == 0) {
+		if (g_shine_dirty)
+			menu_shine_clean(r);
+		return;
+	}
+
+	cx = (r->x - 158) + (r->w + 316) * (int)ph / (int)SHINE_SWEEP_MS;
+
+	gfx_restore_rect(r->x, r->y, r->w, r->h, g_shine_bg);
+	for (y = r->y; y < r->y + r->h; y++) {
+		int row_cx = cx + (y - (r->y + r->h / 2)) / 2;
+		int t = y - r->y;
+		int b = r->y + r->h - 1 - y;
+		int m = t < b ? t : b;
+		int ins, s;
+
+		if (m > 28)
+			m = 28;
+		ins = 28 - m;
+		if (ins < 0)
+			ins = 0;
+
+		for (s = -SHINE_HALF_W; s < SHINE_HALF_W; s += 16) {
+			int d = s + 8;
+			int a, x0, x1;
+
+			if (d < 0)
+				d = -d;
+			a = a_peak * (SHINE_HALF_W - d) * (SHINE_HALF_W - d) /
+			    (SHINE_HALF_W * SHINE_HALF_W);
+			x0 = row_cx + s;
+			if (x0 < r->x + ins)
+				x0 = r->x + ins;
+			x1 = row_cx + s + 16;
+			if (x1 > r->x + r->w - ins)
+				x1 = r->x + r->w - ins;
+			if (a > 0 && x1 > x0)
+				gfx_fill_rect_alpha(x0, y, x1 - x0, 1,
+						    0xFFFFFF, (u8)a);
+		}
+	}
+	gfx_present();
+	g_shine_dirty = 1;
 }
 
 void boot_menu_select(void)
@@ -469,7 +579,7 @@ void boot_menu_select(void)
 			}
 		} else if (get_timer(last_tick) >= 1000) {
 			last_tick = get_timer(0);
-			gfx_draw_status_bar("BOOTLOADER", g_touch_ok);
+			gfx_draw_status_bar(NULL, g_touch_ok);
 			gfx_present();
 		}
 
@@ -479,6 +589,7 @@ void boot_menu_select(void)
 		}
 
 		gfx_glow_tick();
+		menu_shine_tick(select);
 		mdelay(8);
 	}
 

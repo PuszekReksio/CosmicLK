@@ -239,7 +239,6 @@ static int pin_prompt_touch(const char *heading, const char *sub,
 			}
 		}
 
-		gfx_glow_tick();
 		mdelay(8);
 	}
 }
@@ -406,7 +405,6 @@ restart:
 			}
 		}
 
-		gfx_glow_tick();
 		mdelay(8);
 	}
 }
@@ -446,7 +444,6 @@ static int key_prompt(int type, const char *heading, const char *sub,
 			ev = nova_input_poll(&g_in, &x, &y, &touching);
 			if (ev & (NEV_VOLUP | NEV_VOLDN | NEV_PWR))
 				break;
-			gfx_glow_tick();
 			mdelay(10);
 		}
 
@@ -730,7 +727,6 @@ static int choose_type(void)
 				return LOCK_NONE;
 			}
 		}
-		gfx_glow_tick();
 		mdelay(8);
 	}
 }
@@ -884,7 +880,6 @@ void novalk_lock_settings(int touch_ok)
 				settings_draw(&back_btn);
 			}
 		}
-		gfx_glow_tick();
 		mdelay(8);
 	}
 
