@@ -806,6 +806,52 @@ static void cmd_oem_ramoops_info(const char *arg, void *data, unsigned sz)
 	fastboot_okay("");
 }
 
+static void cmd_oem_ramoops_hex(const char *arg, void *data, unsigned sz)
+{
+	u32 addr = 0, size = 0, console_size = 0, pmsg_size = 0;
+	const unsigned char *p;
+	u32 off = 0, len = 0, i, j, chunk;
+	char line[57];
+	const char *sp;
+	static const char hexd[] = "0123456789abcdef";
+
+	(void)data;
+	(void)sz;
+
+	while (arg && *arg == ' ')
+		arg++;
+	if (arg && *arg) {
+		off = (u32)atoi(arg);
+		sp = strchr(arg, ' ');
+		if (sp && sp[1])
+			len = (u32)atoi(sp + 1);
+	}
+
+	if (!ram_console_pstore_info_safe(&addr, &size, &console_size, &pmsg_size)) {
+		fastboot_fail("ramoops: no pstore");
+		return;
+	}
+	if (off >= size) {
+		fastboot_okay("");
+		return;
+	}
+	if (len == 0 || len > size - off)
+		len = size - off;
+	p = (const unsigned char *)(unsigned long)addr + off;
+	for (i = 0; i < len; i += chunk) {
+		chunk = len - i;
+		if (chunk > 28)
+			chunk = 28;
+		for (j = 0; j < chunk; j++) {
+			line[j * 2] = hexd[(p[i + j] >> 4) & 0xF];
+			line[j * 2 + 1] = hexd[p[i + j] & 0xF];
+		}
+		line[chunk * 2] = '\0';
+		fastboot_info(line);
+	}
+	fastboot_okay("");
+}
+
 static void cmd_oem_novalk_backlight(const char *arg, void *data, unsigned sz)
 {
 	char msg[48];
@@ -917,6 +963,7 @@ static void cmd_oem_help(const char *arg, void *data, unsigned sz)
 #endif
 	fastboot_info("  oem ramoops [bytes]");
 	fastboot_info("  oem ramoops-info");
+	fastboot_info("  oem ramoops-hex [off] [bytes]");
 	fastboot_info("  oem cat");
 	fastboot_info("  oem help");
 	fastboot_okay("");
@@ -952,6 +999,7 @@ void fastboot_oem_register(void)
 #endif
 	fastboot_register("oem ramoops", cmd_oem_ramoops, TRUE, FALSE);
 	fastboot_register("oem ramoops-info", cmd_oem_ramoops_info, TRUE, FALSE);
+	fastboot_register("oem ramoops-hex", cmd_oem_ramoops_hex, TRUE, FALSE);
 	fastboot_register("oem cat", cmd_oem_cat, TRUE, FALSE);
 	fastboot_register("oem help", cmd_oem_help, TRUE, FALSE);
 }
