@@ -79,6 +79,9 @@ void gfx_set_clip_y(int y0, int y1);
 void gfx_save_rect(int x, int y, int w, int h, u32 *buf);
 void gfx_restore_rect(int x, int y, int w, int h, const u32 *buf);
 void gfx_restore_rect_stride(int x, int y, int w, int h, const u32 *buf, int stride);
+#define GLOW_BOX	56
+void gfx_glow_begin(int cx, int cy, int star);
+void gfx_glow_tick(void);
 
 u32  gfx_blend_color(u32 dst, u32 src, u8 alpha);
 u32  gfx_lerp_color(u32 a, u32 b, int num, int den);

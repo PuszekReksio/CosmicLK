@@ -92,6 +92,8 @@ static void prefs_set_defaults(struct novalk_prefs *p)
 	p->boot_vib_level = 0;
 	p->boot_vib_ms = 0;
 	p->boot_cat_anim = 0;
+	p->title_glow = 0;
+	p->coins_total = 0;
 }
 
 static void prefs_sanitize(struct novalk_prefs *p)
@@ -135,6 +137,8 @@ static void prefs_sanitize(struct novalk_prefs *p)
 		p->boot_vib_ms = 300;
 	if (p->boot_cat_anim > NOVALK_CAT_ANIM_OFF)
 		p->boot_cat_anim = 0;
+	if (p->title_glow > NOVALK_GLOW_OFF)
+		p->title_glow = 0;
 }
 
 static void prefs_pack_into(struct lock_rec *rec, const struct novalk_prefs *p)
@@ -164,6 +168,8 @@ static void prefs_unpack_from(const struct lock_rec *rec)
 			tmp.boot_vib_level = 0;
 			tmp.boot_vib_ms = 0;
 			tmp.boot_cat_anim = 0;
+			tmp.title_glow = 0;
+			tmp.coins_total = 0;
 		}
 		prefs_sanitize(&tmp);
 		cur_prefs = tmp;

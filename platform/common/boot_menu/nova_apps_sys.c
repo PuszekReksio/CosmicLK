@@ -58,6 +58,22 @@ static void app_frame_bg(const char *title, struct nova_rect *back_btn, int touc
 	gfx_draw_text_fit_center(gfx_width() / 2, hy + 5,
 				 gfx_width() - 2 * (back_btn->x + back_btn->w + 12),
 				 3, 0xFFFFFF, 1, title);
+
+	{
+		int max_w = gfx_width() - 2 * (back_btn->x + back_btn->w + 12);
+		int sc = 3;
+		const char *tr = nova_tr(title);
+		int len = tr ? (int)strlen(tr) : 0;
+		int max_ch, tw;
+
+		while (sc > 1 && len * 8 * sc > max_w)
+			sc--;
+		max_ch = max_w / (8 * sc);
+		if (max_ch > 95)
+			max_ch = 95;
+		tw = (len < max_ch ? len : max_ch) * 8 * sc;
+		gfx_glow_begin(gfx_width() / 2 + tw / 2 + 18, hy + 5 + 8 * sc, 0);
+	}
 }
 
 static int check_back(int ev, int x, int y, const struct nova_rect *back_btn)
@@ -261,6 +277,7 @@ void nova_app_info(int touch_ok)
 			info_draw_all(&back_btn, touch_ok);
 			gfx_present();
 		}
+		gfx_glow_tick();
 		mdelay(10);
 	}
 }
@@ -330,6 +347,7 @@ static void storage_inspect_part(const char *name, u64 size, int touch_ok)
 		int ev = nova_input_poll(&in, &x, &y, &touching);
 		if (check_back(ev, x, y, &back_btn))
 			return;
+		gfx_glow_tick();
 		mdelay(10);
 	}
 }
@@ -636,6 +654,7 @@ void nova_app_storage(int touch_ok)
 				gfx_present();
 				gfx_set_direct(0);
 			}
+			gfx_glow_tick();
 			mdelay(dragging ? 1 : 8);
 		}
 	}
@@ -833,6 +852,7 @@ void nova_app_logs(int touch_ok)
 					break;
 				}
 			}
+			gfx_glow_tick();
 			mdelay(10);
 		}
 	}
@@ -1137,6 +1157,7 @@ void nova_app_diag(int touch_ok)
 				last_hw = get_timer(0);
 				break;
 			}
+			gfx_glow_tick();
 			mdelay(8);
 		}
 	}
@@ -1230,6 +1251,7 @@ static void nova_tz_picker(struct novalk_prefs *prefs, int touch_ok)
 					return;
 				}
 			}
+			gfx_glow_tick();
 			mdelay(10);
 		}
 	}
@@ -1560,6 +1582,69 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 								     novalk_boot_vib_level_eff(prefs));
 				}
 			}
+			gfx_glow_tick();
+			mdelay(8);
+		}
+	}
+}
+
+static void nova_glow_page(struct novalk_prefs *prefs, int touch_ok)
+{
+	struct nova_input in;
+	struct nova_rect back_btn, glow_card, glow_toggle;
+	int W = gfx_width();
+	int x = 0, y = 0, touching;
+	int first = 1;
+
+	glow_card.x = 24; glow_card.y = 210; glow_card.w = W - 48; glow_card.h = 180;
+	glow_toggle.x = glow_card.x + glow_card.w - 116;
+	glow_toggle.y = glow_card.y + 30;
+	glow_toggle.w = 90; glow_toggle.h = 48;
+
+	nova_input_init(&in, touch_ok);
+
+	for (;;) {
+		const struct nova_theme *t = gfx_theme();
+
+		app_frame_bg("TITLE GLOW", &back_btn, touch_ok);
+		gfx_draw_text_center(W / 2, 156, 2, t->text_dim,
+				     "Pulsing light beside every title");
+
+		gfx_draw_glass_panel(&glow_card, 26, 180, 0);
+		gfx_draw_text(glow_card.x + 26, glow_card.y + 22, 2, 0xFFFFFF, "Title Glow");
+		gfx_draw_text(glow_card.x + 26, glow_card.y + 58, 2, t->text_dim,
+			      "Glow pulse beside every title");
+		gfx_draw_text(glow_card.x + 26, glow_card.y + 130, 2, t->text_dim,
+			      "No restart; applies instantly");
+		gfx_draw_toggle(glow_toggle.x, glow_toggle.y, glow_toggle.w,
+				glow_toggle.h, novalk_glow_enabled(prefs));
+
+		if (first) {
+			first = 0;
+			gfx_transition_slide(1);
+		} else {
+			gfx_present();
+		}
+
+		for (;;) {
+			int ev = nova_input_poll(&in, &x, &y, &touching);
+
+			if (check_back(ev, x, y, &back_btn)) {
+				nova_input_wait_release(touch_ok, 800);
+				return;
+			}
+
+			if (ev & NEV_TAP) {
+				if (nova_inside(&glow_card, x, y)) {
+					prefs->title_glow = novalk_glow_enabled(prefs) ?
+						NOVALK_GLOW_OFF : NOVALK_GLOW_ON;
+					lockstore_save_prefs(prefs);
+					nova_haptic_tick();
+					break;
+				}
+			}
+
+			gfx_glow_tick();
 			mdelay(8);
 		}
 	}
@@ -1603,7 +1688,7 @@ void nova_app_settings(int touch_ok)
 	struct nova_rect back_btn, sw[NOVALK_THEME_COUNT];
 	struct nova_rect slider_r, row_hap, row_tmo, row_diag, row_ab;
 	struct nova_rect row_fmt, row_tz, sb_card, slider_sb;
-	struct nova_rect toggle_hp, slider_hp, sys_btn;
+	struct nova_rect toggle_hp, slider_hp, btn_sys, btn_glow;
 	u32 *snap_bl, *snap_hp, *snap_sb;
 	int W = gfx_width();
 	int first = 1, i;
@@ -1639,10 +1724,14 @@ void nova_app_settings(int touch_ok)
 	toggle_hp.y = row_hap.y + 8;
 	toggle_hp.w = 90; toggle_hp.h = 48;
 	slider_hp.x = 48; slider_hp.y = 700; slider_hp.w = W - 96; slider_hp.h = 64;
-	sys_btn.x = W - 24 - 168;
-	sys_btn.y = gfx_status_bar_h() + 14;
-	sys_btn.w = 168;
-	sys_btn.h = 56;
+	btn_sys.x = W - 192;
+	btn_sys.y = gfx_status_bar_h() + 14;
+	btn_sys.w = 82;
+	btn_sys.h = 56;
+	btn_glow.x = W - 106;
+	btn_glow.y = gfx_status_bar_h() + 14;
+	btn_glow.w = 82;
+	btn_glow.h = 56;
 
 	snap_bl = (u32 *)malloc((size_t)(W - 48) * 194u * 4u);
 	snap_hp = (u32 *)malloc((size_t)(W - 48) * 194u * 4u);
@@ -1656,10 +1745,14 @@ void nova_app_settings(int touch_ok)
 		char b[32];
 
 		app_frame_bg("SETTINGS", &back_btn, touch_ok);
-		gfx_draw_glass_panel(&sys_btn, 18, 175, 0);
-		gfx_draw_text_center(sys_btn.x + sys_btn.w / 2,
-				     sys_btn.y + (sys_btn.h - 32) / 2,
-				     2, t->accent, "SYSTEM");
+		gfx_draw_glass_panel(&btn_sys, 18, 175, 0);
+		gfx_draw_text_center(btn_sys.x + btn_sys.w / 2,
+				     btn_sys.y + (btn_sys.h - 32) / 2,
+				     2, t->accent, "SYS");
+		gfx_draw_glass_panel(&btn_glow, 18, 175, 0);
+		gfx_draw_text_center(btn_glow.x + btn_glow.w / 2,
+				      btn_glow.y + (btn_glow.h - 32) / 2,
+				      2, t->accent, "GLOW");
 
 		gfx_draw_glass_panel(&theme_card, 26, 180, 0);
 		gfx_draw_text(theme_card.x + 24, theme_card.y + 20, 2, t->accent,
@@ -1783,9 +1876,18 @@ void nova_app_settings(int touch_ok)
 			if (ev & NEV_TAP) {
 				int changed = 0;
 
-				if (nova_inside(&sys_btn, x, y)) {
+				if (nova_inside(&btn_sys, x, y)) {
 					nova_haptic_tick();
 					nova_system_page(&prefs, touch_ok);
+					lockstore_get_prefs(&prefs);
+					gfx_set_language(prefs.language);
+					nova_input_init(&in, touch_ok);
+					break;
+				}
+
+				if (nova_inside(&btn_glow, x, y)) {
+					nova_haptic_tick();
+					nova_glow_page(&prefs, touch_ok);
 					lockstore_get_prefs(&prefs);
 					gfx_set_language(prefs.language);
 					nova_input_init(&in, touch_ok);
@@ -1934,6 +2036,7 @@ void nova_app_settings(int touch_ok)
 				}
 			}
 
+			gfx_glow_tick();
 			mdelay(6);
 		}
 	}
@@ -2071,6 +2174,7 @@ void nova_app_wifi(int touch_ok)
 				break;
 			}
 
+			gfx_glow_tick();
 			mdelay(10);
 		}
 	}

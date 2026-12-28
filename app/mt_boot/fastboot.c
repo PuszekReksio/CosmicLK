@@ -267,7 +267,7 @@ int usb_read(void *_buf, unsigned len)
 			status_t ret;
 
 			do {
-				ret = event_wait_timeout(&txn_done, 500);
+				ret = event_wait_timeout(&txn_done, 11);
 				if (ret == ERR_TIMED_OUT)
 					novalk_fastboot_ui_tick();
 			} while (ret == ERR_TIMED_OUT);
@@ -525,7 +525,7 @@ static int fastboot_handler(void *arg)
 		status_t ret;
 
 		do {
-			ret = event_wait_timeout(&usb_online, 500);
+			ret = event_wait_timeout(&usb_online, 11);
 			if (ret == ERR_TIMED_OUT)
 				novalk_fastboot_ui_tick();
 		} while (ret == ERR_TIMED_OUT);

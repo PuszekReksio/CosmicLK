@@ -84,6 +84,8 @@ int lockstore_cred_valid(int type, const char *cred);
 #define NOVALK_BOOT_VIB_OFF	2
 #define NOVALK_CAT_ANIM_ON	1
 #define NOVALK_CAT_ANIM_OFF	2
+#define NOVALK_GLOW_ON	1
+#define NOVALK_GLOW_OFF	2
 /* boot_vib: 0 = unset (registro viejo) => ON efectivo (comportamiento stock) */
 
 struct novalk_prefs {
@@ -109,6 +111,8 @@ struct novalk_prefs {
 	u8  boot_vib_level;
 	u16 boot_vib_ms;
 	u8  boot_cat_anim;
+	u8  title_glow;
+	u16 coins_total __attribute__((packed));
 };
 
 #define NOVALK_BOOT_VIB_MS_DEF	90
@@ -143,6 +147,11 @@ static inline int novalk_boot_vib_ms_eff(const struct novalk_prefs *p)
 static inline int novalk_cat_anim_enabled(const struct novalk_prefs *p)
 {
 	return p->boot_cat_anim != NOVALK_CAT_ANIM_OFF;
+}
+
+static inline int novalk_glow_enabled(const struct novalk_prefs *p)
+{
+	return p->title_glow != NOVALK_GLOW_OFF;
 }
 
 void lockstore_get_prefs(struct novalk_prefs *out);

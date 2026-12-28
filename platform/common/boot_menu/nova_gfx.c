@@ -683,6 +683,62 @@ static void draw_soft_orb(int cx, int cy, int rad, u32 col, int max_a)
 	gfx_mark_dirty(y0, y1);
 }
 
+static u32 *g_glow_bg;
+static int g_glow_cx, g_glow_cy, g_glow_star, g_glow_dirty;
+static unsigned long g_glow_last;
+
+static void draw_glow(int cx, int cy, unsigned long now, int star)
+{
+	const struct nova_theme *t = gfx_theme();
+	int s = gfx_sin60((int)((now / 20ul) % 60ul));
+	int p = (s + 1024) / 2;
+
+	draw_soft_orb(cx, cy, 20 + p * 6 / 1024, t->accent_glow, 30 + p * 70 / 1024);
+	draw_soft_orb(cx, cy, 12 + p * 4 / 1024, t->accent, 60 + p * 110 / 1024);
+	if (star)
+		gfx_draw_star_accent(cx, cy, 14, t->accent);
+	else
+		gfx_fill_circle(cx, cy, 6, 0xFFFFFF);
+}
+
+void gfx_glow_begin(int cx, int cy, int star)
+{
+	if (!g_glow_bg)
+		g_glow_bg = (u32 *)malloc((size_t)GLOW_BOX * (size_t)GLOW_BOX * 4u);
+	g_glow_cx = cx;
+	g_glow_cy = cy;
+	g_glow_star = star;
+	g_glow_last = 0;
+	g_glow_dirty = 0;
+	gfx_save_rect(cx - GLOW_BOX / 2, cy - GLOW_BOX / 2, GLOW_BOX, GLOW_BOX, g_glow_bg);
+}
+
+void gfx_glow_tick(void)
+{
+	struct novalk_prefs prefs;
+
+	if (!g_glow_bg || g_direct)
+		return;
+	lockstore_get_prefs(&prefs);
+	if (!novalk_glow_enabled(&prefs)) {
+		if (g_glow_dirty) {
+			gfx_restore_rect(g_glow_cx - GLOW_BOX / 2, g_glow_cy - GLOW_BOX / 2,
+					 GLOW_BOX, GLOW_BOX, g_glow_bg);
+			gfx_present();
+			g_glow_dirty = 0;
+		}
+		return;
+	}
+	if (get_timer(g_glow_last) < 11)
+		return;
+	g_glow_last = get_timer(0);
+	gfx_restore_rect(g_glow_cx - GLOW_BOX / 2, g_glow_cy - GLOW_BOX / 2,
+			 GLOW_BOX, GLOW_BOX, g_glow_bg);
+	draw_glow(g_glow_cx, g_glow_cy, g_glow_last, g_glow_star);
+	g_glow_dirty = 1;
+	gfx_present();
+}
+
 static void draw_star_field(const struct wp_palette *wp, int count)
 {
 	int i;
@@ -2945,8 +3001,10 @@ void gfx_draw_status_bar_ex(const char *title, int touch_ok, const char *clk_ove
 	if (lockstore_enabled())
 		gfx_fill_circle(24 + gfx_text_width(2, clk) + 18, 32 + off, 6, t->ok);
 
-	if (title)
+	if (title) {
 		gfx_draw_text_center(g_w / 2, 16 + off, 2, t->text_dim, title);
+		gfx_glow_begin(g_w / 2 + gfx_text_width(2, title) / 2 + 18, 32 + off, 0);
+	}
 
 	mv = get_bat_volt(1);
 	pct = nova_battery_percent(mv);
