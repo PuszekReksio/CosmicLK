@@ -880,18 +880,38 @@ static void diag_display_test(int touch_ok)
 	}
 }
 
+static void diag_draw_torch_power(const struct nova_rect *card,
+				  const struct nova_rect *slider, int pct,
+				  u32 *snap)
+{
+	const struct nova_theme *t = gfx_theme();
+	char b[32];
+
+	gfx_draw_glass_panel(card, 26, 180, 0);
+	gfx_draw_text(card->x + 26, card->y + 22, 2, t->accent,
+		      "FLASHLIGHT POWER");
+	if (snap)
+		gfx_save_rect(card->x, card->y, card->w, card->h, snap);
+	snprintf(b, sizeof(b), "%u%%", (unsigned)pct);
+	gfx_draw_text_right(card->x + card->w - 24, card->y + 20, 2, 0xFFFFFF, b);
+	gfx_draw_slider(slider->x, slider->y, slider->w, slider->h, pct);
+}
+
 void nova_app_diag(int touch_ok)
 {
 	struct nova_input in;
 	struct nova_rect back_btn, tabs[3], canvas, btn_lcd, btn_vib, btn_torch, btn_clr;
+	struct nova_rect torch_card, slider_torch;
 	int W = gfx_width(), H = gfx_height();
 	int tab = 0, first = 1;
 	int torch_on = 0;
-	unsigned torch_at = 0;
+	int torch_pct = 100;
+	int dragging_torch = 0;
 	int px = -1, py = -1, last_x = -1, last_y = -1;
 	int x = 0, y = 0, touching;
 	ulong last_hw = 0;
 	int i;
+	u32 *snap_torch = NULL;
 
 	for (i = 0; i < 3; i++) {
 		tabs[i].w = (W - 48 - 24) / 3;
@@ -917,7 +937,14 @@ void nova_app_diag(int touch_ok)
 	btn_torch.w = W - 96; btn_torch.h = 110;
 	btn_torch.x = 48; btn_torch.y = 870;
 
+	torch_card.x = 24; torch_card.y = 1000;
+	torch_card.w = W - 48; torch_card.h = 140;
+
+	slider_torch.x = 48; slider_torch.y = 1056;
+	slider_torch.w = W - 96; slider_torch.h = 64;
+
 	nova_input_init(&in, touch_ok);
+	snap_torch = (u32 *)malloc((size_t)(W - 48) * 140u * 4u);
 
 	for (;;) {
 		const struct nova_theme *t = gfx_theme();
@@ -984,10 +1011,13 @@ void nova_app_diag(int touch_ok)
 				      "FLASHLIGHT");
 			gfx_draw_text(btn_torch.x + 26, btn_torch.y + 58, 2, t->text_dim,
 				      torch_on ?
-				      "ON - tap to turn off (30s auto-off)" :
+				      "ON - tap to turn off" :
 				      "OFF - tap to turn on");
 			gfx_draw_toggle(btn_torch.x + btn_torch.w - 116,
 					btn_torch.y + 30, 90, 48, torch_on);
+
+			diag_draw_torch_power(&torch_card, &slider_torch,
+					      torch_pct, snap_torch);
 		}
 
 		if (first) {
@@ -1003,9 +1033,15 @@ void nova_app_diag(int touch_ok)
 			if (check_back(ev, x, y, &back_btn)) {
 				if (torch_on) {
 					torch_on = 0;
-					mt6370_fled_torch(0);
+					mt6370_fled_torch(0, 0);
 				}
+				free(snap_torch);
 				return;
+			}
+
+			if (ev & NEV_PRESS) {
+				if (tab == 2 && nova_inside(&slider_torch, x, y))
+					dragging_torch = 1;
 			}
 
 			if (ev & NEV_TAP) {
@@ -1014,8 +1050,9 @@ void nova_app_diag(int touch_ok)
 					if (nova_inside(&tabs[i], x, y) && i != tab) {
 						if (torch_on) {
 							torch_on = 0;
-							mt6370_fled_torch(0);
+							mt6370_fled_torch(0, 0);
 						}
+						dragging_torch = 0;
 						tab = i;
 						nova_haptic_tick();
 						switched = 1;
@@ -1040,11 +1077,37 @@ void nova_app_diag(int touch_ok)
 				}
 				if (tab == 2 && nova_inside(&btn_torch, x, y)) {
 					torch_on = !torch_on;
-					mt6370_fled_torch(torch_on);
-					if (torch_on)
-						torch_at = get_timer(0);
+					mt6370_fled_torch(torch_on, torch_pct);
 					nova_haptic_tick();
 					break;
+				}
+			}
+
+			if (dragging_torch && tab == 2) {
+				if (touching) {
+					int pct = ((x - slider_torch.x) * 100) /
+						  slider_torch.w;
+					if (pct < 5) pct = 5;
+					if (pct > 100) pct = 100;
+					if (pct != torch_pct) {
+						torch_pct = pct;
+						if (torch_on)
+							mt6370_fled_torch(1, pct);
+						if (!snap_torch)
+							break;
+						gfx_restore_rect(torch_card.x,
+								 torch_card.y,
+								 torch_card.w,
+								 torch_card.h,
+								 snap_torch);
+						diag_draw_torch_power(&torch_card,
+								      &slider_torch,
+								      pct,
+								      snap_torch);
+						gfx_present();
+					}
+				} else {
+					dragging_torch = 0;
 				}
 			}
 
@@ -1068,12 +1131,6 @@ void nova_app_diag(int touch_ok)
 			} else if (tab == 0 && !touching) {
 				px = -1;
 				py = -1;
-			}
-
-			if (tab == 2 && torch_on && get_timer(torch_at) > 30000) {
-				torch_on = 0;
-				mt6370_fled_torch(0);
-				break;
 			}
 
 			if (tab == 2 && get_timer(last_hw) >= 150) {
@@ -1178,30 +1235,84 @@ static void nova_tz_picker(struct novalk_prefs *prefs, int touch_ok)
 	}
 }
 
+static int system_vib_level_disp(struct novalk_prefs *prefs)
+{
+	int lvl = novalk_boot_vib_level_eff(prefs);
+
+	if (lvl)
+		return lvl;
+	return (prefs->boot_vib_level >= 15 && prefs->boot_vib_level <= 100) ?
+		prefs->boot_vib_level : 15;
+}
+
+static void system_draw_vib_rows(struct novalk_prefs *prefs,
+				 const struct nova_rect *slider_lvl,
+				 const struct nova_rect *slider_ms)
+{
+	const struct nova_theme *t = gfx_theme();
+	int off = prefs->boot_vib == NOVALK_BOOT_VIB_OFF;
+	u32 col = off ? t->text_dim : 0xFFFFFF;
+	int lvl = system_vib_level_disp(prefs);
+	int ms = novalk_boot_vib_ms_eff(prefs);
+	int pct_l = (lvl - 15) * 100 / 85;
+	int pct_t = (ms - 10) * 100 / 290;
+	char b[32];
+
+	if (pct_l < 0) pct_l = 0;
+	if (pct_l > 100) pct_l = 100;
+	if (pct_t < 0) pct_t = 0;
+	if (pct_t > 100) pct_t = 100;
+
+	gfx_draw_text(slider_lvl->x, slider_lvl->y - 20, 2, col,
+		      "Boot Vibration Level");
+	snprintf(b, sizeof(b), "%u%%", (unsigned)lvl);
+	gfx_draw_text_right(slider_lvl->x + slider_lvl->w, slider_lvl->y - 20,
+			    2, col, b);
+	gfx_draw_slider(slider_lvl->x, slider_lvl->y, slider_lvl->w,
+			slider_lvl->h, pct_l);
+
+	gfx_draw_text(slider_ms->x, slider_ms->y - 20, 2, col,
+		      "Boot Vibration Time");
+	snprintf(b, sizeof(b), "%u ms", (unsigned)ms);
+	gfx_draw_text_right(slider_ms->x + slider_ms->w, slider_ms->y - 20,
+			    2, col, b);
+	gfx_draw_slider(slider_ms->x, slider_ms->y, slider_ms->w,
+			slider_ms->h, pct_t);
+}
+
 static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 {
 	struct nova_input in;
 	struct nova_rect back_btn, lang_card, slot_card, esd_card, esd_toggle;
-	struct nova_rect vib_card, vib_toggle;
+	struct nova_rect vib_card, vib_toggle, bv_band;
+	struct nova_rect slider_bvl, slider_bvt;
 	struct nova_rect lang_btn[3], slot_btn[2];
+	u32 *snap_bv = NULL;
 	const char *suf;
 	int W = gfx_width();
 	int x = 0, y = 0, touching, i;
 	int first = 1, slot_err = 0;
+	int dragging_bvl = 0, dragging_bvt = 0;
 	int gap = 20, lw, sw;
 	int active;
 	char act[32];
 
-	lang_card.x = 24; lang_card.y = 210; lang_card.w = W - 48; lang_card.h = 330;
-	slot_card.x = 24; slot_card.y = 570; slot_card.w = W - 48; slot_card.h = 360;
-	esd_card.x = 24; esd_card.y = 960; esd_card.w = W - 48; esd_card.h = 190;
+	lang_card.x = 24; lang_card.y = 210; lang_card.w = W - 48; lang_card.h = 310;
+	slot_card.x = 24; slot_card.y = 540; slot_card.w = W - 48; slot_card.h = 340;
+	esd_card.x = 24; esd_card.y = 900; esd_card.w = W - 48; esd_card.h = 180;
 	esd_toggle.x = esd_card.x + esd_card.w - 116;
 	esd_toggle.y = esd_card.y + 30;
 	esd_toggle.w = 90; esd_toggle.h = 48;
-	vib_card.x = 24; vib_card.y = 1158; vib_card.w = W - 48; vib_card.h = 190;
+	vib_card.x = 24; vib_card.y = 1100; vib_card.w = W - 48; vib_card.h = 364;
 	vib_toggle.x = vib_card.x + vib_card.w - 116;
 	vib_toggle.y = vib_card.y + 30;
 	vib_toggle.w = 90; vib_toggle.h = 48;
+	bv_band.x = vib_card.x; bv_band.y = vib_card.y + 90;
+	bv_band.w = W - 48; bv_band.h = 194;
+	slider_bvl.x = 48; slider_bvl.y = vib_card.y + 118;
+	slider_bvl.w = W - 96; slider_bvl.h = 64;
+	slider_bvt.x = 48; slider_bvt.y = vib_card.y + 212;
+	slider_bvt.w = W - 96; slider_bvt.h = 64;
 	lw = (lang_card.w - 48 - 2 * gap) / 3;
 	sw = (slot_card.w - 48 - gap) / 2;
 	for (i = 0; i < 3; i++) {
@@ -1218,6 +1329,7 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 	}
 
 	nova_input_init(&in, touch_ok);
+	snap_bv = (u32 *)malloc((size_t)(W - 48) * 194u * 4u);
 
 	suf = get_suffix();
 	if (suf && (suf[0] == '_' || suf[0] == '-') &&
@@ -1287,11 +1399,16 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 				esd_toggle.h, prefs->esd_disable);
 
 		gfx_draw_glass_panel(&vib_card, 26, 180, 0);
-		gfx_draw_text(vib_card.x + 26, vib_card.y + 22, 2, 0xFFFFFF,
-			      "Boot Vibration");
+		gfx_draw_text(vib_card.x + 26, vib_card.y + 22, 2,
+			      prefs->boot_vib == NOVALK_BOOT_VIB_OFF ?
+			      t->text_dim : 0xFFFFFF, "Boot Vibration");
 		gfx_draw_text(vib_card.x + 26, vib_card.y + 58, 2, t->text_dim,
 			      "Vibrate on power-on (stock)");
-		gfx_draw_text(vib_card.x + 26, vib_card.y + 130, 2, t->text_dim,
+		if (snap_bv)
+			gfx_save_rect(bv_band.x, bv_band.y, bv_band.w, bv_band.h,
+				      snap_bv);
+		system_draw_vib_rows(prefs, &slider_bvl, &slider_bvt);
+		gfx_draw_text(vib_card.x + 26, vib_card.y + 292, 2, t->text_dim,
 			      "Requires Haptic Motor on");
 		gfx_draw_toggle(vib_toggle.x, vib_toggle.y, vib_toggle.w,
 				vib_toggle.h, prefs->boot_vib != NOVALK_BOOT_VIB_OFF);
@@ -1313,19 +1430,31 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 
 			if (check_back(ev, x, y, &back_btn)) {
 				nova_input_wait_release(touch_ok, 800);
+				free(snap_bv);
 				return;
+			}
+
+			if (ev & NEV_PRESS) {
+				if (nova_inside(&slider_bvl, x, y))
+					dragging_bvl = 1;
+				else if (nova_inside(&slider_bvt, x, y))
+					dragging_bvt = 1;
 			}
 
 			if (ev & NEV_TAP) {
 				int hit = 0;
 
-				if (nova_inside(&vib_card, x, y)) {
+				if (nova_inside(&vib_card, x, y) &&
+				    !nova_inside(&slider_bvl, x, y) &&
+				    !nova_inside(&slider_bvt, x, y) &&
+				    !dragging_bvl && !dragging_bvt) {
 					prefs->boot_vib =
 						(prefs->boot_vib == NOVALK_BOOT_VIB_OFF) ?
 						NOVALK_BOOT_VIB_ON : NOVALK_BOOT_VIB_OFF;
 					lockstore_save_prefs(prefs);
 					if (prefs->boot_vib != NOVALK_BOOT_VIB_OFF)
-						nova_haptic_pulse(90);
+						nova_haptic_pulse_ex(novalk_boot_vib_ms_eff(prefs),
+								     novalk_boot_vib_level_eff(prefs));
 					else
 						nova_haptic_tick();
 					break;
@@ -1371,6 +1500,65 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 				}
 				if (hit)
 					break;
+			}
+
+			if (dragging_bvl) {
+				if (touching) {
+					int pct = ((x - slider_bvl.x) * 100) /
+						  slider_bvl.w;
+					int lvl;
+
+					if (pct < 0) pct = 0;
+					if (pct > 100) pct = 100;
+					lvl = 15 + pct * 85 / 100;
+					if (lvl != system_vib_level_disp(prefs)) {
+						prefs->boot_vib_level = (u8)lvl;
+						nova_haptic_pulse_ex(35, lvl);
+						if (!snap_bv)
+							break;
+						gfx_restore_rect(bv_band.x, bv_band.y,
+								 bv_band.w, bv_band.h,
+								 snap_bv);
+						system_draw_vib_rows(prefs, &slider_bvl,
+								     &slider_bvt);
+						gfx_present();
+					}
+				} else {
+					dragging_bvl = 0;
+					lockstore_save_prefs(prefs);
+					if (prefs->boot_vib != NOVALK_BOOT_VIB_OFF)
+						nova_haptic_pulse_ex(novalk_boot_vib_ms_eff(prefs),
+								     novalk_boot_vib_level_eff(prefs));
+				}
+			}
+
+			if (dragging_bvt) {
+				if (touching) {
+					int pct = ((x - slider_bvt.x) * 100) /
+						  slider_bvt.w;
+					int ms;
+
+					if (pct < 0) pct = 0;
+					if (pct > 100) pct = 100;
+					ms = 10 + pct * 290 / 100;
+					if (ms != novalk_boot_vib_ms_eff(prefs)) {
+						prefs->boot_vib_ms = (u16)ms;
+						if (!snap_bv)
+							break;
+						gfx_restore_rect(bv_band.x, bv_band.y,
+								 bv_band.w, bv_band.h,
+								 snap_bv);
+						system_draw_vib_rows(prefs, &slider_bvl,
+								     &slider_bvt);
+						gfx_present();
+					}
+				} else {
+					dragging_bvt = 0;
+					lockstore_save_prefs(prefs);
+					if (prefs->boot_vib != NOVALK_BOOT_VIB_OFF)
+						nova_haptic_pulse_ex(novalk_boot_vib_ms_eff(prefs),
+								     novalk_boot_vib_level_eff(prefs));
+				}
 			}
 			mdelay(8);
 		}

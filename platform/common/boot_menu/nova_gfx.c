@@ -1890,7 +1890,37 @@ static const char g_tr_pool[] =
 	"ODBICIA\0"
 	"YOU WIN\0"
 	"\255GANASTE!\0"
-	"WYGRA\274E\300!\0";
+	"WYGRA\274E\300!\0"
+	"Auto-booting Fastboot in\0"
+	"Arrancando en Fastboot en\0"
+	"Uruchamianie Fastboot za\0"
+	"Boot Vibration\0"
+	"Vibraci\242n de arranque\0"
+	"Wibracja przy starcie\0"
+	"Boot Vibration Level\0"
+	"Nivel de vibraci\242n\0"
+	"Poziom wibracji\0"
+	"Boot Vibration Time\0"
+	"Duraci\242n de vibraci\242n\0"
+	"Czas wibracji\0"
+	"FLASHLIGHT\0"
+	"LINTERNA\0"
+	"LATARKA\0"
+	"FLASHLIGHT POWER\0"
+	"POTENCIA DE LINTERNA\0"
+	"MOC LATARKI\0"
+	"OFF - tap to turn on\0"
+	"APAGADO - toca para encender\0"
+	"WY\274. - dotknij aby wl\275\267czy\271\0"
+	"ON - tap to turn off\0"
+	"ENCENDIDO - toca para apagar\0"
+	"W\275\267cz. - dotknij aby wy\275\267czy\271\0"
+	"Requires Haptic Motor on\0"
+	"Requiere el motor h\240ptico activo\0"
+	"Wymaga silnika wibracji\0"
+	"Vibrate on power-on (stock)\0"
+	"Vibrar al encender (stock)\0"
+	"Wibracja przy starcie (stock)\0";
 
 static const struct nova_tr_entry g_tr_table[] = {
 	{1, 26, 52}, /* 12-hour AM/PM or 24-hour */
@@ -1903,6 +1933,7 @@ static const struct nova_tr_entry g_tr_table[] = {
 	{308, 356, 401}, /* Applied immediately and persists across reboots */
 	{446, 464, 483}, /* At least 4 digits */
 	{516, 532, 557}, /* Auto-Boot Timer */
+	{10281, 10306, 10332}, /* Auto-booting Fastboot in */
 	{573, 596, 631}, /* Auto-booting System in */
 	{661, 666, 673}, /* BACK */
 	{680, 688, 696}, /* BATTERY */
@@ -1913,6 +1944,9 @@ static const struct nova_tr_entry g_tr_table[] = {
 	{856, 883, 914}, /* Boot Android automatically */
 	{948, 970, 990}, /* Boot Android recovery */
 	{1016, 1032, 1057}, /* Boot Touch Diag */
+	{10357, 10372, 10394}, /* Boot Vibration */
+	{10416, 10437, 10456}, /* Boot Vibration Level */
+	{10472, 10492, 10514}, /* Boot Vibration Time */
 	{1089, 1116, 1151}, /* Boot menu is now protected */
 	{1186, 1212, 1250}, /* Boot menu is now unlocked */
 	{1287, 1303, 1320}, /* Boot to Android */
@@ -1964,6 +1998,8 @@ static const struct nova_tr_entry g_tr_table[] = {
 	{3596, 3623, 3659}, /* Exit CosmicOS and start OS */
 	{3694, 3701, 3707}, /* FAILED */
 	{3721, 3735, 3749}, /* FASTBOOT MODE */
+	{10528, 10539, 10548}, /* FLASHLIGHT */
+	{10556, 10573, 10594}, /* FLASHLIGHT POWER */
 	{3763, 3768, 3774}, /* FULL */
 	{3780, 3801, 3830}, /* Failed to clear lock */
 	{3859, 3873, 3887}, /* Fastboot Mode */
@@ -2005,8 +2041,10 @@ static const struct nova_tr_entry g_tr_table[] = {
 	{5493, 5517, 5553}, /* No boot lock configured */
 	{5589, 5609, 5627}, /* Nothing was changed */
 	{5645, 5649, 5657}, /* OFF */
+	{10606, 10627, 10656}, /* OFF - tap to turn on */
 	{5662, 5670, 0}, /* OFFLINE */
 	{5686, 5689, 5699}, /* ON */
+	{10684, 10705, 10734}, /* ON - tap to turn off */
 	{5703, 5713, 5725}, /* PAGE DOWN */
 	{5738, 5746, 5758}, /* PAGE UP */
 	{5772, 5785, 5804}, /* PAINT STUDIO */
@@ -2042,6 +2080,7 @@ static const struct nova_tr_entry g_tr_table[] = {
 	{7357, 7385, 7414}, /* Ready for fastboot commands */
 	{7443, 7457, 7479}, /* Reboot Device */
 	{7507, 7521, 7535}, /* Recovery Mode */
+	{10764, 10789, 10822}, /* Requires Haptic Motor on */
 	{7549, 7572, 7604}, /* Restart system cleanly */
 	{7628, 7646, 7665}, /* SCREEN BRIGHTNESS */
 	{7680, 7689, 7699}, /* SECURITY */
@@ -2093,6 +2132,7 @@ static const struct nova_tr_entry g_tr_table[] = {
 	{9858, 9866, 9878}, /* Unknown */
 	{9887, 9894, 9904}, /* VERIFY */
 	{9914, 9943, 9975}, /* VOL+/- move    POWER confirm */
+	{10846, 10874, 10901}, /* Vibrate on power-on (stock) */
 	{10006, 10028, 10048}, /* WAITING FOR USB CABLE */
 	{10073, 10098, 10121}, /* WALLPAPER & ACCENT THEME */
 	{10144, 10150, 10158}, /* WALLS */

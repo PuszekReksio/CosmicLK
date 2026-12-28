@@ -7,6 +7,34 @@
 /* BORAG_VOLDN_FASTBOOT is defined only in project/borag.mk (borag-only gate). */
 #ifdef BORAG_VOLDN_FASTBOOT
 #include <platform/mt_gpio.h>
+#include <platform/mt_pwm.h>
+
+/* ENM PWM divider (OLD mode, DATA_WIDTH=100): CLK_DIV8 on the 26MHz
+ * block clock gives ~32.5kHz; adjust here if HW needs another rate. */
+#define MT6370_FLED_PWM_DIV	CLK_DIV8
+
+static int pwm_on;
+
+/* PWM1 OLD-mode config, pattern from brightness_set_pwm() in
+ * platform/mt6765/mt_leds.c (only DATA_WIDTH/THRESH differ here). */
+static void mt6370_fled_pwm_set(int pct)
+{
+	struct pwm_spec_config pwm_setting;
+
+	pwm_setting.pwm_no = PWM1;
+	pwm_setting.intr = 0;
+	pwm_setting.mode = PWM_MODE_OLD;
+	pwm_setting.pmic_pad = 0;
+	pwm_setting.clk_div = MT6370_FLED_PWM_DIV;
+	pwm_setting.clk_src = PWM_CLK_OLD_MODE_BLOCK;
+	pwm_setting.pwm_mode.PWM_MODE_OLD_REGS.IDLE_VALUE = 0;
+	pwm_setting.pwm_mode.PWM_MODE_OLD_REGS.GUARD_VALUE = 0;
+	pwm_setting.pwm_mode.PWM_MODE_OLD_REGS.GDURATION = 0;
+	pwm_setting.pwm_mode.PWM_MODE_OLD_REGS.WAVE_NUM = 0;
+	pwm_setting.pwm_mode.PWM_MODE_OLD_REGS.DATA_WIDTH = 100;
+	pwm_setting.pwm_mode.PWM_MODE_OLD_REGS.THRESH = pct;
+	pwm_set_spec_config(&pwm_setting);
+}
 #else
 #include <platform/mt_i2c.h>
 
@@ -17,7 +45,7 @@
 #define MT6370_FLED_FLCS2		0x01
 #define MT6370_FLED1TORCTRL		0x75
 #define MT6370_FLED1TOR_MASK	0x1F
-#define MT6370_FLED1TOR_SEL		22	/* 25mA + 22*12.5mA = 300mA (DTB torch_cur) */
+#define MT6370_FLED1TOR_SEL		22	/* max sel: 25mA + 22*12.5mA = 300mA (DTB torch_cur) */
 #define MT6370_FLEDVMIDTRKCTRL1	0x7A
 #define MT6370_FLEDVMID_FIXED	0x40	/* bit6: fixed-mode */
 
@@ -94,12 +122,6 @@ static int mt6370_fled_init(void)
 	if (ret != I2C_OK)
 		return -EIO;
 
-	/* torch current: sel 22 = 300mA */
-	ret = mt6370_fled_i2c_update_bits(&mt6370_fled_i2c,
-		MT6370_FLED1TORCTRL, MT6370_FLED1TOR_MASK, MT6370_FLED1TOR_SEL);
-	if (ret != I2C_OK)
-		return -EIO;
-
 	return 0;
 }
 #endif /* BORAG_VOLDN_FASTBOOT */
@@ -109,28 +131,46 @@ static int mt6370_fled_init(void)
  * RM/RF resistors), driven by GPIO151 (ENF, flash enable) and GPIO90
  * (ENM, movie/torch enable) per cust_mt6765_camera.dtsi. The MT6370
  * FLED1 channel has no LED wired on borag, so it cannot drive the
- * torch there. No PWM: ENF=0 with ENM held high is the OCP8135B
- * movie-mode continuous state (kernel torch uses ENM PWM duty 12;
- * 100% duty here is the GPIO-only equivalent).
+ * torch there. ENF=0 with ENM high is the OCP8135B movie-mode state;
+ * ENM is then muxed to PWM1 (OLD mode, WIDTH=100) with THRESH=percent
+ * (clamped 5..100) to dim it (kernel torch uses ENM PWM duty 12).
  */
-int mt6370_fled_torch(int on)
+int mt6370_fled_torch(int on, int percent)
 {
 #ifdef BORAG_VOLDN_FASTBOOT
+	int pct = percent;
+
 	if (on) {
-		mt_set_gpio_mode(GPIO151, GPIO_MODE_00);
-		mt_set_gpio_dir(GPIO151, GPIO_DIR_OUT);
-		mt_set_gpio_out(GPIO151, 0);
-		mt_set_gpio_mode(GPIO90, GPIO_MODE_00);
-		mt_set_gpio_dir(GPIO90, GPIO_DIR_OUT);
-		mt_set_gpio_out(GPIO90, 1);
+		if (pct < 5)
+			pct = 5;
+		else if (pct > 100)
+			pct = 100;
+
+		if (!pwm_on) {
+			mt_set_gpio_mode(GPIO151, GPIO_MODE_00);
+			mt_set_gpio_dir(GPIO151, GPIO_DIR_OUT);
+			mt_set_gpio_out(GPIO151, 0);
+			mt_set_gpio_mode(GPIO90, GPIO_MODE_00);
+			mt_set_gpio_dir(GPIO90, GPIO_DIR_OUT);
+			mt_set_gpio_out(GPIO90, 1);
+			mdelay(6);
+			mt_set_gpio_mode(GPIO90, GPIO_MODE_02);
+			pwm_on = 1;
+		}
+		mt6370_fled_pwm_set(pct);
 	} else {
+		mt_pwm_disable(PWM1, 0);
+		mt_set_gpio_mode(GPIO90, GPIO_MODE_00);
 		mt_set_gpio_out(GPIO90, 0);
 		mt_set_gpio_out(GPIO151, 0);
+		pwm_on = 0;
 	}
 	return 0;
 #else
 	static int inited;
+	static int torch_on_state;
 	int ret;
+	int sel;
 
 	if (!inited) {
 		ret = mt6370_fled_init();
@@ -140,26 +180,52 @@ int mt6370_fled_torch(int on)
 	}
 
 	if (on) {
-		/* vendor TORCH sequence: never torch+strobe together */
-		ret = mt6370_fled_i2c_update_bits(&mt6370_fled_i2c,
-			MT6370_FLED_FLEDEN, MT6370_FLED_STROBE_EN, 0);
-		if (ret != I2C_OK)
-			return -EIO;
-		udelay(500);
-		ret = mt6370_fled_i2c_update_bits(&mt6370_fled_i2c,
-			MT6370_FLED_FLEDEN, MT6370_FLED_FLCS1, MT6370_FLED_FLCS1);
-		if (ret != I2C_OK)
-			return -EIO;
-		ret = mt6370_fled_i2c_update_bits(&mt6370_fled_i2c,
-			MT6370_FLED_FLEDEN, MT6370_FLED_TORCH_EN, MT6370_FLED_TORCH_EN);
-		if (ret != I2C_OK)
-			return -EIO;
-		udelay(500);
+		int pct = percent;
+
+		if (pct < 5)
+			pct = 5;
+		else if (pct > 100)
+			pct = 100;
+		sel = pct * MT6370_FLED1TOR_SEL / 100;
+		if (sel < 0)
+			sel = 0;
+		else if (sel > MT6370_FLED1TOR_SEL)
+			sel = MT6370_FLED1TOR_SEL;
+
+		if (torch_on_state) {
+			/* live power change: update torch current only */
+			ret = mt6370_fled_i2c_update_bits(&mt6370_fled_i2c,
+				MT6370_FLED1TORCTRL, MT6370_FLED1TOR_MASK, sel);
+			if (ret != I2C_OK)
+				return -EIO;
+		} else {
+			/* vendor TORCH sequence: never torch+strobe together */
+			ret = mt6370_fled_i2c_update_bits(&mt6370_fled_i2c,
+				MT6370_FLED_FLEDEN, MT6370_FLED_STROBE_EN, 0);
+			if (ret != I2C_OK)
+				return -EIO;
+			udelay(500);
+			ret = mt6370_fled_i2c_update_bits(&mt6370_fled_i2c,
+				MT6370_FLED_FLEDEN, MT6370_FLED_FLCS1, MT6370_FLED_FLCS1);
+			if (ret != I2C_OK)
+				return -EIO;
+			ret = mt6370_fled_i2c_update_bits(&mt6370_fled_i2c,
+				MT6370_FLED1TORCTRL, MT6370_FLED1TOR_MASK, sel);
+			if (ret != I2C_OK)
+				return -EIO;
+			ret = mt6370_fled_i2c_update_bits(&mt6370_fled_i2c,
+				MT6370_FLED_FLEDEN, MT6370_FLED_TORCH_EN, MT6370_FLED_TORCH_EN);
+			if (ret != I2C_OK)
+				return -EIO;
+			udelay(500);
+			torch_on_state = 1;
+		}
 	} else {
 		ret = mt6370_fled_i2c_update_bits(&mt6370_fled_i2c, MT6370_FLED_FLEDEN,
 			MT6370_FLED_FLCS1 | MT6370_FLED_TORCH_EN, 0);
 		if (ret != I2C_OK)
 			return -EIO;
+		torch_on_state = 0;
 	}
 
 	return 0;

@@ -13,6 +13,7 @@
 #include <debug.h>
 #include <err.h>
 #include <string.h>
+#include <stdlib.h>
 #include <printf.h>
 #include <sys/types.h>
 #include <platform/mt_typedefs.h>
@@ -86,6 +87,12 @@ static struct nova_rect g_cards[BOOT_MENU_ENTRIES];
 static struct nova_rect g_dock_panel;
 static struct nova_rect g_dock_btn[4];
 static int g_brand_y, g_timer_y, g_hint_y;
+
+#define BOOT_SCENE_W	560
+#define BOOT_SCENE_H	210
+
+static int g_scene_tick;
+static u32 *g_scene_bg;	/* malloc'd snapshot of the wallpaper under the scene */
 
 static void menu_layout(void)
 {
@@ -196,6 +203,149 @@ static void menu_draw_dock(int power_armed)
 	}
 }
 
+static int boot_scene_rect(struct nova_rect *r)
+{
+	if (g_w < BOOT_SCENE_W)
+		return 0;
+	r->x = (g_w - BOOT_SCENE_W) / 2;
+	r->y = g_timer_y + 86;
+	r->w = BOOT_SCENE_W;
+	r->h = BOOT_SCENE_H;
+	return r->y >= 0 && r->y + BOOT_SCENE_H < g_dock_panel.y - 12;
+}
+
+/* Own pixel cat, ~44x48. pose: 0 idle, 1 blink, 2 crouch, 3 jump, 4 fall. */
+static void draw_jumper(int x, int y, int pose)
+{
+	u32 fur = 0xE8913A, cream = 0xFFE8C7, dark = 0x7C4A21, pink = 0xFF9FB2;
+	int dy = (pose == 2) ? 5 : 0;
+
+	/* tail (streams back/down when airborne) */
+	if (pose == 3 || pose == 4) {
+		gfx_fill_rect(x - 11, y + 30 + dy, 11, 6, fur);
+		gfx_fill_rect(x - 13, y + 30 + dy, 4, 6, cream);
+	} else {
+		gfx_fill_rect(x - 9, y + 24 + dy, 9, 6, fur);
+		gfx_fill_rect(x - 11, y + 14 + dy, 6, 12, fur);
+		gfx_fill_rect(x - 11, y + 14 + dy, 6, 4, cream);
+	}
+
+	/* body */
+	gfx_fill_rect(x + 7, y + 30 + dy, 30, 12, fur);
+	gfx_fill_rect(x + 16, y + 34 + dy, 12, 8, cream);
+
+	/* legs per pose */
+	if (pose == 2) { /* crouch: splayed */
+		gfx_fill_rect(x + 5, y + 42, 13, 6, fur);
+		gfx_fill_rect(x + 26, y + 42, 13, 6, fur);
+		gfx_fill_rect(x + 5, y + 46, 13, 2, dark);
+		gfx_fill_rect(x + 26, y + 46, 13, 2, dark);
+	} else if (pose == 3) { /* jump: tucked/trailing */
+		gfx_fill_rect(x + 2, y + 38, 15, 6, fur);
+		gfx_fill_rect(x + 27, y + 40, 11, 6, fur);
+		gfx_fill_rect(x + 2, y + 41, 4, 3, dark);
+		gfx_fill_rect(x + 34, y + 43, 4, 3, dark);
+	} else if (pose == 4) { /* fall: dangling */
+		gfx_fill_rect(x + 9, y + 40, 8, 8, fur);
+		gfx_fill_rect(x + 27, y + 40, 8, 8, fur);
+		gfx_fill_rect(x + 9, y + 45, 8, 3, dark);
+		gfx_fill_rect(x + 27, y + 45, 8, 3, dark);
+	} else { /* idle/blink */
+		gfx_fill_rect(x + 10, y + 40, 9, 8, fur);
+		gfx_fill_rect(x + 26, y + 40, 9, 8, fur);
+		gfx_fill_rect(x + 10, y + 45, 9, 3, dark);
+		gfx_fill_rect(x + 26, y + 45, 9, 3, dark);
+	}
+
+	/* ears + head */
+	gfx_fill_rect(x + 5, y + 1 + dy, 10, 9, fur);
+	gfx_fill_rect(x + 29, y + 1 + dy, 10, 9, fur);
+	gfx_fill_rect(x + 8, y + 4 + dy, 4, 5, pink);
+	gfx_fill_rect(x + 32, y + 4 + dy, 4, 5, pink);
+	gfx_fill_rect(x + 3, y + 9 + dy, 38, 22, fur);
+	gfx_fill_rect(x + 16, y + 9 + dy, 4, 5, dark);
+	gfx_fill_rect(x + 24, y + 9 + dy, 4, 5, dark);
+
+	/* muzzle, nose, eyes */
+	gfx_fill_rect(x + 15, y + 23 + dy, 14, 8, cream);
+	gfx_fill_rect(x + 20, y + 23 + dy, 4, 3, pink);
+	if (pose == 1) {
+		gfx_fill_rect(x + 11, y + 19 + dy, 5, 2, dark);
+		gfx_fill_rect(x + 28, y + 19 + dy, 5, 2, dark);
+	} else {
+		gfx_fill_rect(x + 11, y + 16 + dy, 5, 7, dark);
+		gfx_fill_rect(x + 28, y + 16 + dy, 5, 7, dark);
+		gfx_fill_rect(x + 13, y + 17 + dy, 2, 2, 0xFFFFFF);
+		gfx_fill_rect(x + 30, y + 17 + dy, 2, 2, 0xFFFFFF);
+	}
+}
+
+static void draw_boot_scene(int tick)
+{
+	static const int cat_x[16] = {
+		90, 90, 90, 140, 200, 260, 310, 346,
+		346, 320, 270, 220, 190, 160, 120, 90
+	};
+	static const int cat_rise[16] = {
+		0, 0, 0, 16, 30, 40, 46, 50,
+		38, 26, 14, 5, 0, 0, 0, 0
+	};
+	static const int cat_pose[16] = {
+		0, 1, 2, 3, 3, 3, 3, 3,
+		4, 4, 4, 4, 2, 0, 0, 0
+	};
+	struct nova_rect sr;
+	int bx, by, bdy, ccx, qw;
+
+	tick &= 15;
+	if (!boot_scene_rect(&sr))
+		return;
+
+	/* ground */
+	gfx_fill_rect(sr.x, sr.y + 186, BOOT_SCENE_W, 24, 0x4A3520);
+	gfx_fill_rect(sr.x, sr.y + 186, BOOT_SCENE_W, 8, 0x3FA46A);
+	gfx_fill_rect(sr.x + 60, sr.y + 198, 14, 4, 0x33241A);
+	gfx_fill_rect(sr.x + 300, sr.y + 200, 14, 4, 0x33241A);
+	gfx_fill_rect(sr.x + 470, sr.y + 198, 14, 4, 0x33241A);
+
+	bx = sr.x + 340;
+	bdy = (tick == 7) ? -8 : (tick == 8) ? -3 : 0;
+	by = sr.y + 40 + bdy;
+	ccx = bx + 28;
+
+	/* coin: pops out on impact, spins, then sparkles away */
+	if (tick == 7 || tick == 8) {
+		int cy = sr.y + ((tick == 7) ? 26 : 20);
+
+		gfx_fill_circle(ccx, cy, 13, 0xFFC93C);
+		gfx_draw_circle(ccx, cy, 9, 2, 0xB97E10);
+		gfx_fill_circle(ccx - 4, cy - 4, 3, 0xFFF3D6);
+	} else if (tick == 9) {
+		int cy = sr.y + 18;
+
+		gfx_fill_rect(ccx - 5, cy - 11, 10, 22, 0xFFC93C);
+		gfx_fill_circle(ccx, cy - 11, 5, 0xFFC93C);
+		gfx_fill_circle(ccx, cy + 11, 5, 0xFFC93C);
+		gfx_fill_rect(ccx - 1, cy - 13, 2, 26, 0xB97E10);
+	} else if (tick == 10) {
+		gfx_draw_star_accent(ccx, sr.y + 18, 11, 0xFFD76A);
+	}
+
+	/* '?' block */
+	gfx_fill_rrect(bx, by, 56, 56, 6, 0xD98324);
+	gfx_stroke_rrect(bx, by, 56, 56, 6, 3, 0x8A5514);
+	gfx_fill_rect(bx + 6, by + 6, 5, 5, 0x8A5514);
+	gfx_fill_rect(bx + 45, by + 6, 5, 5, 0x8A5514);
+	gfx_fill_rect(bx + 6, by + 45, 5, 5, 0x8A5514);
+	gfx_fill_rect(bx + 45, by + 45, 5, 5, 0x8A5514);
+	qw = gfx_text_width(2, "?");
+	gfx_draw_text(bx + (56 - qw) / 2, by + 17, 2, 0xFFF3D6, "?");
+
+	/* cat */
+	draw_jumper(sr.x + cat_x[tick], sr.y + 186 - 48 - cat_rise[tick],
+		    cat_pose[tick]);
+}
+
 static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int timeout_tot_ms,
 			  int show_diag, int auto_boot_dest)
 {
@@ -243,6 +393,18 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 				  t->border, t->accent);
 	}
 
+	{
+		struct nova_rect sr;
+
+		if (boot_scene_rect(&sr)) {
+			if (!g_scene_bg)
+				g_scene_bg = (u32 *)malloc((size_t)sr.w * (size_t)sr.h * 4u);
+			if (g_scene_bg)
+				gfx_save_rect(sr.x, sr.y, sr.w, sr.h, g_scene_bg);
+			draw_boot_scene(g_scene_tick);
+		}
+	}
+
 	if (g_touch_ok) {
 		menu_draw_dock(power_armed);
 		gfx_draw_text_center(g_w / 2, g_hint_y, 2, t->text_dim,
@@ -275,6 +437,8 @@ void boot_menu_select(void)
 	int timeout_active = 0;
 	ulong timeout_start = 0;
 	ulong last_tick = 0;
+	ulong last_scene = 0;
+	int scene_tick = 0;
 	int last_sec = -1;
 	int x = 0, y = 0, touching;
 	int i;
@@ -285,11 +449,7 @@ void boot_menu_select(void)
 	lockstore_get_prefs(&prefs);
 	nova_haptic_set_enabled(prefs.haptics);
 	/* stock power-on vibration; skip on warm reboots */
-	if (prefs.boot_vib != NOVALK_BOOT_VIB_OFF && prefs.haptics && prefs.haptic_level && !rtc_2sec_boot_check() && mtk_wdt_boot_check() == WDT_NOT_WDT_REBOOT) {
-		nova_haptic_pulse(90);
-		mdelay(90);
-		nova_haptic_service();
-	}
+	{ int bv_lvl = novalk_boot_vib_level_eff(&prefs); int bv_ms = novalk_boot_vib_ms_eff(&prefs); if (prefs.boot_vib != NOVALK_BOOT_VIB_OFF && prefs.haptics && bv_lvl > 0 && !rtc_2sec_boot_check() && mtk_wdt_boot_check() == WDT_NOT_WDT_REBOOT) { nova_haptic_pulse_ex(bv_ms, bv_lvl); mdelay(bv_ms); nova_haptic_service(); } }
 
 	/* Touch is the first subsystem brought up for CosmicLK. */
 #ifdef MTK_TPD_SUPPORT
@@ -341,6 +501,7 @@ void boot_menu_select(void)
 		      prefs.touch_diag, prefs.auto_boot_dest);
 	gfx_present_full();
 	last_tick = get_timer(0);
+	last_scene = get_timer(0);
 
 	while (1) {
 		int ev = nova_input_poll(&in, &x, &y, &touching);
@@ -417,6 +578,7 @@ void boot_menu_select(void)
 					menu_draw_all(select, 0, 0, 0, prefs.touch_diag, prefs.auto_boot_dest);
 					gfx_transition_slide(-1);
 					last_tick = get_timer(0);
+					last_scene = get_timer(0);
 					break;
 				}
 			}
@@ -445,6 +607,19 @@ void boot_menu_select(void)
 		if (power_armed && get_timer(power_armed_at) >= 3500) {
 			power_armed = 0;
 			redraw = 1;
+		}
+
+		if (g_scene_bg && get_timer(last_scene) >= 100) {
+			struct nova_rect sr;
+
+			last_scene = get_timer(0);
+			scene_tick = (scene_tick + 1) & 15;
+			g_scene_tick = scene_tick;
+			if (boot_scene_rect(&sr)) {
+				gfx_restore_rect(sr.x, sr.y, sr.w, sr.h, g_scene_bg);
+				draw_boot_scene(scene_tick);
+				gfx_present();
+			}
 		}
 
 		if (timeout_active) {

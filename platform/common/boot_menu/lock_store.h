@@ -104,7 +104,38 @@ struct novalk_prefs {
 	u8  esd_disable;
 	u8  auto_boot_dest;
 	u8  boot_vib;
+	u8  boot_vib_level;
+	u16 boot_vib_ms;
 };
+
+#define NOVALK_BOOT_VIB_MS_DEF	90
+#define NOVALK_BOOT_VIB_MS_MIN	10
+#define NOVALK_BOOT_VIB_MS_MAX	300
+#define NOVALK_BOOT_VIB_LEVEL_MIN	15
+
+static inline int novalk_boot_vib_level_eff(const struct novalk_prefs *p)
+{
+	int v = p->boot_vib_level ? p->boot_vib_level : p->haptic_level;
+
+	if (v <= 0)
+		return 0;
+	if (v < NOVALK_BOOT_VIB_LEVEL_MIN)
+		v = NOVALK_BOOT_VIB_LEVEL_MIN;
+	if (v > 100)
+		v = 100;
+	return v;
+}
+
+static inline int novalk_boot_vib_ms_eff(const struct novalk_prefs *p)
+{
+	int v = p->boot_vib_ms ? p->boot_vib_ms : NOVALK_BOOT_VIB_MS_DEF;
+
+	if (v < NOVALK_BOOT_VIB_MS_MIN)
+		v = NOVALK_BOOT_VIB_MS_MIN;
+	if (v > NOVALK_BOOT_VIB_MS_MAX)
+		v = NOVALK_BOOT_VIB_MS_MAX;
+	return v;
+}
 
 void lockstore_get_prefs(struct novalk_prefs *out);
 int  lockstore_save_prefs(const struct novalk_prefs *in);

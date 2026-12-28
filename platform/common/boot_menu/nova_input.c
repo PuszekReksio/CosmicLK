@@ -33,6 +33,7 @@ static const u8 vibr_vosel_tbl[] = {
 
 static int g_haptic_enabled = 1;
 static int g_haptic_level = -1;
+static int g_haptic_level_ovr = -1;
 static int g_haptic_active;
 static int g_haptic_phase;
 static ulong g_haptic_start;
@@ -58,7 +59,7 @@ static int haptic_level_get(void)
 
 static u8 vibr_vosel(void)
 {
-	int lvl = haptic_level_get();
+	int lvl = g_haptic_level_ovr >= 0 ? g_haptic_level_ovr : haptic_level_get();
 
 	if (lvl < HAPTIC_LEVEL_MIN)
 		lvl = HAPTIC_LEVEL_MIN;
@@ -88,6 +89,7 @@ static void vibr_hw_set(int on)
 
 void nova_haptic_set_level(int pct)
 {
+	g_haptic_level_ovr = -1;
 	if (pct < 0)
 		pct = 0;
 	if (pct > 100)
@@ -120,6 +122,23 @@ void nova_haptic_pulse(int ms)
 	if (ms > 120)
 		ms = 120;
 
+	vibr_hw_set(1);
+	g_haptic_active = 1;
+	g_haptic_phase = 0;
+	g_haptic_start = get_timer(0);
+	g_haptic_dur = (ulong)ms;
+}
+
+void nova_haptic_pulse_ex(int ms, int level_pct)
+{
+	if (ms <= 0 || level_pct <= 0 || !g_haptic_enabled)
+		return;
+	if (level_pct > 100)
+		level_pct = 100;
+	if (ms > 300)
+		ms = 300;
+
+	g_haptic_level_ovr = level_pct;
 	vibr_hw_set(1);
 	g_haptic_active = 1;
 	g_haptic_phase = 0;
@@ -168,6 +187,7 @@ void nova_haptic_service(void)
 		g_haptic_dur = 28;
 	} else {
 		vibr_hw_set(0);
+		g_haptic_level_ovr = -1;
 		g_haptic_active = 0;
 	}
 }
@@ -175,6 +195,7 @@ void nova_haptic_service(void)
 void nova_haptic_stop(void)
 {
 	vibr_hw_set(0);
+	g_haptic_level_ovr = -1;
 	g_haptic_active = 0;
 	g_haptic_phase = 0;
 }
