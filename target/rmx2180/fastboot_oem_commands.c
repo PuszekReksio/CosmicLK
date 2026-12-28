@@ -146,6 +146,9 @@ static void cmd_oem_ramoops(const char *arg, void *data, unsigned sz)
 	u32 addr = 0, size = 0, console_size = 0, pmsg_size = 0;
 	const unsigned char *p;
 	u32 cap = 32768, i;
+	u32 base = 0, region, nwins, w, good, wl, start;
+	static unsigned char wins[2048];
+
 	char line[57];
 	int n = 0, v;
 
@@ -174,20 +177,54 @@ static void cmd_oem_ramoops(const char *arg, void *data, unsigned sz)
 	if (cap > size)
 		cap = size;
 	p = (const unsigned char *)(unsigned long)addr;
-	/* The console zone is not at the end of the pstore region
-	 * (trailing zones are zero-filled), so scan backwards counting
-	 * only printable bytes to find the last cap bytes of log text. */
+	/* Zone layout is not exposed and trailing zones are binary or
+	 * zero-filled, so only scan 1 KiB windows that look like text
+	 * (>=90% printable). Walk backwards over those windows to find
+	 * the last cap printable bytes, then print forwards. */
 	fastboot_info("--- ramoops ---");
-	i = size;
-	while (i > 0 && cap > 0) {
-		unsigned char c = p[i - 1];
-
-		if ((c >= 32 && c <= 126) || c == '\t')
-			cap--;
-		i--;
+	region = size;
+	if (region > 2048 * 1024) {
+		base = region - 2048 * 1024;
+		region = 2048 * 1024;
 	}
-	for (; i < size; i++) {
-		unsigned char c = p[i];
+	nwins = (region + 1023) / 1024;
+	for (w = 0; w < nwins; w++) {
+		u32 ws = w * 1024;
+
+		wl = region - ws;
+		if (wl > 1024)
+			wl = 1024;
+		good = 0;
+		for (i = 0; i < wl; i++) {
+			unsigned char c = p[base + ws + i];
+
+			if ((c >= 32 && c <= 126) || c == '\t' ||
+			    c == '\n' || c == '\r')
+				good++;
+		}
+		wins[w] = (good * 10 >= wl * 9);
+	}
+	start = region;
+	while (start > 0 && cap > 0) {
+		unsigned char c = p[base + start - 1];
+
+		if (wins[(start - 1) >> 10] &&
+		    ((c >= 32 && c <= 126) || c == '\t'))
+			cap--;
+		start--;
+	}
+	for (i = start; i < region; i++) {
+		unsigned char c;
+
+		if (!wins[i >> 10]) {
+			if (n > 0) {
+				line[n] = '\0';
+				fastboot_info(line);
+				n = 0;
+			}
+			continue;
+		}
+		c = p[base + i];
 
 		if (c == '\n' || c == '\r') {
 			if (n > 0) {
