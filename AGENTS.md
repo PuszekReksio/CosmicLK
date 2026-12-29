@@ -37,11 +37,17 @@ suite ejecutable en host; `app/tests/` es legacy de LK on-device, no se usa aqu�
 - Éxito borag: existe `build-borag/lk-bin.img` y contiene el marcador
   `borag: dtb idx = 0` (`scripts/build_borag.sh` ya lo exige).
 - Éxito rmx2180: existe `build-rmx2180/lk-bin.img` con `C21/20701: PCB_ID high`.
-- Sin claves de firma MediaTek, `make` **falla en `scripts/sign/SignTool.pl`** y
-  no se generan `lk-verified.img`/`lk-sign.img`. Es esperado/tolerado (CI hace
-  `make … || true` igual): el criterio es `lk-bin.img`, no el exit code de make.
-- Artefactos: `lk.img`, `lk-bin.img`, `lk-dtb.img`, `lk-no-mtk-header.bin`
-  (+ los dos firmados solo con claves MTK). Salen en `build-<proyecto>/`.
+- Firma MediaTek: las claves **sí** están en `certs/` (`IMG_AUTH_KEY.ini`,
+  `VERIFIED_BOOT_IMG_AUTH_KEY.ini`); `SignTool.pl` genera `lk-verified.img`
+  (capa 1, `SignTool_2048`) y `lk-sign.img` (capa 2, `SignTool.sh`/`SignTool`).
+  El fallo histórico en `SignTool.pl:138` era el **bit ejecutable**, no las
+  claves: ambos binarios están en git como 100755 y los scripts/CI además
+  hacen `chmod +x`. Si `make` vuelve a morir ahí, revisar exec bits y libs
+  i386 (`/lib/ld-linux.so.2`) en ese host. Ojo: firma criptográficamente
+  válida ≠ aceptada por el preloader del dispositivo; el artefacto de
+  flasheo probado sigue siendo `lk.img` (ver gotchas).
+- Artefactos: `lk.img`, `lk-bin.img`, `lk-dtb.img`, `lk-no-mtk-header.bin`,
+  `lk-verified.img`, `lk-sign.img`. Salen en `build-<proyecto>/`.
 - CI (`.github/workflows/build.yml`, ubuntu-22.04): matriz `borag`/`rmx2180`,
   mismos marcadores. Si compila en el servidor, debe compilar en CI.
 

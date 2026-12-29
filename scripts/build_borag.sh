@@ -7,7 +7,7 @@ PROJECT="${1:-borag}"
 PREFIX="$TOOLCHAIN_DIR/bin/arm-linux-androideabi-"
 
 cd "$(dirname "$0")/.."
-chmod +x scripts/mkimage
+chmod +x scripts/mkimage scripts/sign/SignTool scripts/sign/SignTool_2048
 find scripts/ -type f -name '*.sh' -exec chmod +x {} +
 
 export python=python2
@@ -15,7 +15,7 @@ export PYTHON=python2
 
 echo "Building $PROJECT with $PREFIX ..."
 TOOLCHAIN_PREFIX="$PREFIX" make "$PROJECT" NOVALK_DEBUG="${NOVALK_DEBUG:-0}" || {
-    echo "WARNING: make reported errors (signing step may fail without MTK keys)." >&2
+    echo "WARNING: make reported errors (see output above)." >&2
 }
 
 if [ -f "build-$PROJECT/lk-bin.img" ]; then

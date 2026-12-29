@@ -387,7 +387,7 @@ El conjunto de artefactos del proyecto y del CI es:
 - `lk-sign.img`
 - `lk-no-mtk-header.bin`
 
-En un build local sin claves de firma MediaTek se generan `lk.img`, `lk-bin.img`, `lk-dtb.img` y `lk-no-mtk-header.bin`. La firma falla en `./scripts/sign/SignTool.pl` (línea 138) y no se producen `lk-verified.img` ni `lk-sign.img`. Ese fallo es **esperado y tolerado** por `scripts/build_borag.sh` y por el CI, que consideran `lk-bin.img` como artefacto obligatorio. Para obtener las imágenes firmadas hay que aportar las claves MTK correspondientes.
+Las claves de firma están en `certs/` (`IMG_AUTH_KEY.ini` para `SignTool.sh`/`SignTool`, `VERIFIED_BOOT_IMG_AUTH_KEY.ini` para `SignTool_2048`): `SignTool.pl` aplica dos capas — verified boot → `lk-verified.img`, y secure download → `lk-sign.img`. El fallo histórico en `./scripts/sign/SignTool.pl` (línea 138) no era por falta de claves, sino porque `SignTool`/`SignTool_2048` se guardaban en git sin bit ejecutable (100644) y ningún script les hacía `chmod +x`: morían con exit 126 («Permiso denegado»). Ahora están en git como 100755 y `build_borag.sh`, `setup_wsl_env.sh` y el CI hacen `chmod +x` sobre ambos. Nota: que la firma sea criptográficamente válida (la herramienta se autoverifica) no garantiza que el preloader del dispositivo acepte `lk-sign.img`; el artefacto probado para flashear sigue siendo `lk.img`.
 
 ### 12.4 Integración continua
 
@@ -432,7 +432,7 @@ y a continuación la confirmación de escritura de `lk_a` (`Sending/Writing 'lk_
 - **Sin fallback de transporte táctil:** si el ID de LCM no coincide con el panel real, el touch no funciona; no se prueba el otro bus.
 - **Variante DJ:** el driver `ontim_icnl9911c_hdplus_dsi_vdo_dj` está incluido, pero las pruebas físicas realizadas corresponden a BOE/ICNL9911C y FT8006S; no hay una unidad DJ documentada en estas pruebas.
 - **Solo `lk`:** el port no modifica boot/recovery/vbmeta/kernel ni pretende sustituirlos.
-- **Firma:** sin claves MTK no hay `lk-verified.img` ni `lk-sign.img`; el fallo de `SignTool.pl` es esperado.
+- **Firma:** las claves están en `certs/`; si `SignTool.pl` falla (línea 138), casi seguro faltan los bits ejecutables en `scripts/sign/SignTool*` o las libs i386. Firma válida ≠ arranque probado: flashear solo `lk.img`.
 - **Flash de solo lectura:** si no se puede escribir en `lk_a`/`lk_b`, prefs, récords y bloqueo funcionan solo en la sesión actual (`Session mode (flash read-only)`).
 - **RTC en UTC:** cambiar la zona horaria no cambia el RTC; el offset solo afecta la visualización.
 - **Mensaje de Fastboot:** `Fetching super ... FAILED (remote: 'unknown command')` al flashear `lk_a` es benigno y no indica un fallo de la escritura de `lk_a` si luego aparece `OKAY`.
