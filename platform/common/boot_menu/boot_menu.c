@@ -453,6 +453,7 @@ void boot_menu_select(void)
 	ulong last_tick = 0;
 	int last_sec = -1;
 	int x = 0, y = 0, touching;
+	int defer_touch = 0;
 	int i;
 
 	dprintf(INFO, "\n[BOOTMENU] CosmicLK V1.1 boot menu\n");
@@ -463,18 +464,27 @@ void boot_menu_select(void)
 	/* stock power-on vibration; skip on warm reboots */
 	{ int bv_lvl = novalk_boot_vib_level_eff(&prefs); int bv_ms = novalk_boot_vib_ms_eff(&prefs); if (prefs.boot_vib != NOVALK_BOOT_VIB_OFF && prefs.haptics && bv_lvl > 0 && !rtc_2sec_boot_check() && mtk_wdt_boot_check() == WDT_NOT_WDT_REBOOT) { nova_haptic_pulse_ex(bv_ms, bv_lvl); mdelay(bv_ms); nova_haptic_service(); } }
 
-	/* Touch is the first subsystem brought up for CosmicLK. */
+	/* Touch upload is slow; when the lock gate would early-return
+	 * anyway (!enabled && !read_failed: its exact conditions in
+	 * lock_ui.c) defer it until after the first frame is present,
+	 * so a warm return to the menu is not black for ~0.5s. Locked
+	 * or unreadable stores keep the original touch-first order. */
 #ifdef MTK_TPD_SUPPORT
-	if (tpd_init() == 0) {
-		g_touch_ok = 1;
-		dprintf(INFO, "[BOOTMENU] touch: %s\n", tpd_name());
-	} else {
-		g_touch_ok = 0;
-		dprintf(INFO, "[BOOTMENU] touch: not available\n");
-	}
-#else
-	g_touch_ok = 0;
+	defer_touch = !lockstore_enabled() && !lockstore_read_failed();
 #endif
+	if (!defer_touch) {
+#ifdef MTK_TPD_SUPPORT
+		if (tpd_init() == 0) {
+			g_touch_ok = 1;
+			dprintf(INFO, "[BOOTMENU] touch: %s\n", tpd_name());
+		} else {
+			g_touch_ok = 0;
+			dprintf(INFO, "[BOOTMENU] touch: not available\n");
+		}
+#else
+		g_touch_ok = 0;
+#endif
+	}
 
 	mt_set_serial_num();
 
@@ -489,7 +499,8 @@ void boot_menu_select(void)
 	if (gfx_init(1) != 0)
 		return;
 
-	novalk_lock_gate(g_touch_ok);
+	if (!defer_touch)
+		novalk_lock_gate(g_touch_ok);
 
 	lockstore_get_prefs(&prefs);
 	gfx_set_language(prefs.language);
@@ -500,14 +511,18 @@ void boot_menu_select(void)
 		 BOOT_MENU_DEFAULT_ENTRY;
 
 	menu_layout();
-	nova_input_wait_release(g_touch_ok, 1000);
-	nova_input_init(&in, g_touch_ok);
+	if (defer_touch) {
+		nova_input_init(&in, 0);
+	} else {
+		nova_input_wait_release(g_touch_ok, 1000);
+		nova_input_init(&in, g_touch_ok);
+	}
 
 	if (prefs.boot_timeout > 0) {
 		timeout_tot_ms = (int)prefs.boot_timeout * 1000;
 		timeout_active = 1;
-		timeout_start = get_timer(0);
-		g_timeout_last_idx = gfx_frame_index();
+		/* timeout_start/g_timeout_last_idx stamped after the
+		 * first present below: budget starts when visible. */
 	}
 	/* Held-at-entry keys were seeded by nova_input_init and produce
 	 * no event to cancel the timeout; mirror the in-loop cancel
@@ -520,6 +535,54 @@ void boot_menu_select(void)
 	menu_draw_all(select, power_armed, timeout_tot_ms, timeout_tot_ms,
 		      prefs.touch_diag, prefs.auto_boot_dest);
 	gfx_present_full();
+	/* Budget starts when the menu becomes visible (first present),
+	 * not while black / in touch init; held-key cancel above has
+	 * already cleared timeout_active/tot when it fires. */
+	if (timeout_active) {
+		timeout_start = get_timer(0);
+		g_timeout_last_idx = gfx_frame_index();
+	}
+	if (defer_touch) {
+#ifdef MTK_TPD_SUPPORT
+		if (tpd_init() == 0) {
+			g_touch_ok = 1;
+			dprintf(INFO, "[BOOTMENU] touch: %s\n", tpd_name());
+		} else {
+			g_touch_ok = 0;
+			dprintf(INFO, "[BOOTMENU] touch: not available\n");
+		}
+#endif
+		/* Still exactly once; early-returns (same store state
+		 * that allowed deferring), now with touch ready. */
+		novalk_lock_gate(g_touch_ok);
+#ifdef MTK_TPD_SUPPORT
+		if (g_touch_ok) {
+			int rem = 0;
+
+			nova_input_init(&in, 1);
+			nova_input_wait_release(g_touch_ok, 1000);
+			/* A key pressed during tpd_init and still held is
+			 * seeded (no edge): re-run the held-key cancel so
+			 * the countdown cannot expire under the finger. */
+			if (timeout_active && (in.up || in.dn || in.pwr)) {
+				timeout_active = 0;
+				timeout_tot_ms = 0;
+			}
+			if (timeout_active) {
+				rem = timeout_tot_ms -
+				      (int)get_timer(timeout_start);
+				if (rem < 0)
+					rem = 0;
+			}
+			/* Redraw so dock/hint/status reflect touch;
+			 * does not re-stamp the timeout. */
+			menu_draw_all(select, power_armed, rem,
+				      timeout_tot_ms, prefs.touch_diag,
+				      prefs.auto_boot_dest);
+			gfx_present_full();
+		}
+#endif
+	}
 	last_tick = get_timer(0);
 
 	while (1) {
