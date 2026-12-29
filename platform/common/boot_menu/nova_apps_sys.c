@@ -641,7 +641,6 @@ void nova_app_storage(int touch_ok)
 	}
 }
 
-#if NOVALK_DEBUG
 #define LOG_MAX_LINES	180
 #define LOG_LINE_LEN	76
 
@@ -680,6 +679,58 @@ static int logs_parse(const char *p, u32 sz, char lines[LOG_MAX_LINES][LOG_LINE_
 	return total;
 }
 
+/* Locate the last kernel boot record inside the ramoops region: from
+ * its "Booting Linux"/"Linux version" line until the text runs into
+ * the ring-buffer wrap (a long run of non-text bytes). The region tail
+ * is usually a stale/garbage zone, so parsing the last bytes of the
+ * whole region shows the wrong record. */
+static int logs_boot_segment(const char *p, u32 sz, const char **seg,
+			     u32 *seglen)
+{
+	static const char needle[] = "Linux version ";
+	const char *hit = NULL;
+	u32 i, start, end, bad;
+
+	for (i = 0; i + sizeof(needle) - 1 <= sz; i++) {
+		if (!memcmp(p + i, needle, sizeof(needle) - 1))
+			hit = p + i;
+	}
+	if (!hit)
+		return 0;
+
+	start = (u32)(hit - p);
+	while (start > 0 && p[start - 1] != '\n')
+		start--;
+
+	/* The next record slot starts with a DBGC dump header; kernel
+	 * log text never contains that signature. Skip the first KiB so
+	 * a header sitting just before the "Linux version" line (its
+	 * own record header) is not mistaken for the record end. */
+	end = sz;
+	for (i = start + 1024; i + 4 <= sz; i++) {
+		if (!memcmp(p + i, "DBGC", 4)) {
+			end = i;
+			break;
+		}
+	}
+
+	bad = 0;
+	for (i = start; i < end; i++) {
+		unsigned char c = (unsigned char)p[i];
+
+		if ((c >= 32 && c <= 126) || c == '\t' || c == '\n' || c == '\r')
+			bad = 0;
+		else if (++bad > 64)
+			break;
+	}
+	end = i;
+	if (end <= start)
+		return 0;
+	*seg = p + start;
+	*seglen = end - start;
+	return 1;
+}
+
 static int logs_load(int ramoops, char lines[LOG_MAX_LINES][LOG_LINE_LEN],
 		     int *no_pstore)
 {
@@ -702,6 +753,14 @@ static int logs_load(int ramoops, char lines[LOG_MAX_LINES][LOG_LINE_LEN],
 		    !addr || !size) {
 			*no_pstore = 1;
 			return 0;
+		}
+		{
+			const char *seg;
+			u32 seglen;
+
+			if (logs_boot_segment((const char *)(unsigned long)addr,
+					      size, &seg, &seglen))
+				return logs_parse(seg, seglen, lines);
 		}
 		return logs_parse((const char *)(unsigned long)addr, size, lines);
 	}
@@ -751,6 +810,8 @@ void nova_app_logs(int touch_ok)
 		int r;
 
 		app_frame_bg("BOOT LOGS", &back_btn, touch_ok);
+		gfx_draw_text_center(W / 2, 140, 1, t->text_dim,
+				     "Last kernel boot  -  download via USB: fastboot fetch ramoops");
 		gfx_draw_button(&btn_src, use_ramoops ? "RAMOOPS" : "LK LOG", 2, 0,
 				use_ramoops, 0);
 		gfx_draw_glass_panel(&card, 22, 215, 0);
@@ -837,7 +898,6 @@ void nova_app_logs(int touch_ok)
 		}
 	}
 }
-#endif
 
 static void diag_display_test(int touch_ok)
 {

@@ -28,14 +28,14 @@ struct launcher_app {
 #if NOVALK_DEBUG
 #define GRID_APPS	12
 #else
-#define GRID_APPS	10
+#define GRID_APPS	11
 #endif
 
 static const struct launcher_app g_apps[GRID_APPS] = {
 	{ "Info",     ICON_INFO,     0x2563EB, 0x06B6D4, nova_app_info },
 	{ "Storage",  ICON_STORAGE,  0xF59E0B, 0xEA580C, nova_app_storage },
-#if NOVALK_DEBUG
 	{ "Logs",     ICON_LOGS,     0x1E293B, 0x0F766E, nova_app_logs },
+#if NOVALK_DEBUG
 	{ "Wi-Fi",    ICON_WIFI,     0x0284C7, 0x2563EB, nova_app_wifi },
 #endif
 	{ "Clock",    ICON_CLOCK,    0x4F46E5, 0x1E1B4B, nova_app_clock },

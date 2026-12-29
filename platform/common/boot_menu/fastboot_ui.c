@@ -5,6 +5,7 @@
 #include <platform/mt_typedefs.h>
 #include <platform/mt_leds.h>
 #include <platform/boot_mode.h>
+#include <platform/mtk_key.h>
 #include <video.h>
 #include <boot_menu.h>
 #include <platform/mt_rtc.h>
@@ -1230,20 +1231,49 @@ static int fb_touch_thread(void *arg)
 	int latched = 1;
 	int miss = 0;
 	int tx, ty, i;
+	/* Physical-key selection: VOL+ / VOL- move, POWER confirms. */
+	int sel = FB_BTN_SYSTEM;
+	unsigned prev_kmask = 0;
+	int kmask_seeded = 0;
 
 	(void)arg;
 
 	if (tpd_init() != 0)
 		return 0;
 
+	mtk_keypad_init();
+	fb_paint_button(sel, 1);
+	gfx_present();
+
 	for (;;) {
+		unsigned kmask = mtk_keys_snapshot();
+		unsigned kedge = 0;
+
 		nova_haptic_service();
+		if (kmask_seeded)
+			kedge = kmask & ~prev_kmask;
+		prev_kmask = kmask;
+		kmask_seeded = 1;
 		if (fb_touch_blocked()) {
 			/* the finger has to lift again afterwards */
 			latched = 1;
 			miss = 0;
 			thread_sleep(16);
 			continue;
+		}
+		if (kedge & KEY_BIT_PWR) {
+			fb_paint_button(sel, 1);
+			gfx_present();
+			fb_action(sel);
+		} else if (kedge & (KEY_BIT_VOLUP | KEY_BIT_VOLDN)) {
+			fb_paint_button(sel, 0);
+			if (kedge & KEY_BIT_VOLUP)
+				sel = (sel + FB_BTN_COUNT - 1) % FB_BTN_COUNT;
+			else
+				sel = (sel + 1) % FB_BTN_COUNT;
+			fb_paint_button(sel, 1);
+			gfx_present();
+			nova_haptic_tick();
 		}
 		if (tpd_read(&tx, &ty) == 1) {
 			miss = 0;
