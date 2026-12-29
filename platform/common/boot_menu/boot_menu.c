@@ -21,6 +21,7 @@
 #include <platform/mtk_key.h>
 #include <platform/mt_leds.h>
 #include <platform/mt_gpt.h>
+#include <platform/mt_pmic.h>
 #include <platform/mt_rtc.h>
 #include <platform/mtk_wdt.h>
 #include <platform/timer.h>
@@ -388,10 +389,16 @@ int novalk_combo_apply(void)
 	/* Cold-boot synthesis: a cold boot always involved a Power press
 	 * (that's how the device turned on; PL reports BR_POWER_KEY), but
 	 * the user may have released Power during preloader, before any LK
-	 * sampling. Charger boot reports BR_USB, so it never synthesizes
-	 * here. If that combo's prefs action is NONE/MENU, the act switch
-	 * below still returns -1 and the legacy flow is preserved. */
-	if (g_boot_arg != NULL && g_boot_arg->boot_reason == BR_POWER_KEY) {
+	 * sampling. Charger presence substitutes for the Power press here:
+	 * the user may insert the charger and hold a Vol combo without
+	 * ever pressing Power, or PL reports BR_USB on charger boots.
+	 * Promotion only fires on VOL_UP/VOL_DOWN/VOL_BOTH, so KEYC_NONE
+	 * (plain charger boot, no combo) is never promoted and still falls
+	 * through to KPOC charging mode. Promoted combos with prefs action
+	 * NONE/MENU still return -1/-2 through the act switch below
+	 * (legacy preserved for NONE). */
+	if ((g_boot_arg != NULL && g_boot_arg->boot_reason == BR_POWER_KEY) ||
+	    upmu_is_chr_det() == KAL_TRUE) {
 		if (combo == KEYC_VOL_UP)
 			combo = KEYC_PWR_VOL_UP;
 		else if (combo == KEYC_VOL_DOWN)
