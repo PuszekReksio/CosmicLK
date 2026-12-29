@@ -117,7 +117,7 @@ static struct nova_rect g_log_r;
 static struct nova_rect g_btn_r[FB_BTN_COUNT];
 
 /* Boot-menu shine, cloned parameters (boot_menu.c menu_shine_tick). */
-/* ponytail: snapshot buffers are fixed-size-per-button / per title text
+/* ponytail: snapshot buffers are fixed-size-per-button / per hero card
  * rect; all buttons share one size, the title rect grows only on show(). */
 #define FB_SHINE_PERIOD_MS	2600u
 #define FB_SHINE_SWEEP_MS	1100u
@@ -131,7 +131,7 @@ static int g_btn_shine_dirty;
 static int g_btn_shine_sel = -1;
 static int g_btn_shine_dead;
 static u32 g_btn_shine_last_idx;
-static struct nova_rect g_title_text_r;
+static struct nova_rect g_title_card_r;
 static u32 *g_title_shine_bg;
 static int g_title_shine_alloc;
 static int g_title_shine_valid;
@@ -795,7 +795,7 @@ static int fb_shine_a_peak(unsigned long ph)
 
 static void fb_title_shine_clean(void)
 {
-	const struct nova_rect *r = &g_title_text_r;
+	const struct nova_rect *r = &g_title_card_r;
 
 	gfx_restore_rect(r->x, r->y, r->w, r->h, g_title_shine_bg);
 	gfx_present();
@@ -811,7 +811,7 @@ static void fb_title_shine_tick(void)
 
 	if (!g_title_shine_valid || !g_title_shine_bg)
 		return;
-	r = &g_title_text_r;
+	r = &g_title_card_r;
 	if (g_busy) {
 		if (g_title_shine_dirty)
 			fb_title_shine_clean();
@@ -843,8 +843,19 @@ static void fb_title_shine_tick(void)
 	gfx_restore_rect(r->x, r->y, r->w, r->h, g_title_shine_bg);
 	for (y = r->y; y < r->y + r->h; y++) {
 		int row_cx = cx + (y - (r->y + r->h / 2)) / 2;
-		int s;
+		/* Corner inset for the hero card radius (26, glass panel
+		 * at show()): keep the band inside the rounded card. */
+		int m = y - r->y;
+		int mb = r->y + r->h - 1 - y;
+		int ins, xlo, xhi, s;
 
+		if (mb < m)
+			m = mb;
+		if (m > 26)
+			m = 26;
+		ins = 26 - m;
+		xlo = r->x + ins;
+		xhi = r->x + r->w - ins;
 		for (s = -FB_SHINE_HALF_W; s < FB_SHINE_HALF_W; s += 16) {
 			int d = s + 8;
 			int a, x0, x1;
@@ -855,11 +866,11 @@ static void fb_title_shine_tick(void)
 			    (FB_SHINE_HALF_W - d) /
 			    (FB_SHINE_HALF_W * FB_SHINE_HALF_W);
 			x0 = row_cx + s;
-			if (x0 < r->x)
-				x0 = r->x;
+			if (x0 < xlo)
+				x0 = xlo;
 			x1 = row_cx + s + 16;
-			if (x1 > r->x + r->w)
-				x1 = r->x + r->w;
+			if (x1 > xhi)
+				x1 = xhi;
 			if (a > 0 && x1 > x0)
 				gfx_fill_rect_alpha(x0, y, x1 - x0, 1,
 						    0xFFFFFF, (u8)a);
@@ -1655,37 +1666,25 @@ void novalk_fastboot_ui_show(void)
 	gfx_draw_text(g_hero_r.x + 134, g_hero_r.y + 82, 2, t->accent,
 		      COSMICLK_DEVICE_SHORT "  -  USB FASTBOOT");
 	{
-		struct nova_rect tr;
-		int tw = gfx_text_width(3, "FASTBOOT MODE");
-		int gw = gfx_text_width(2, COSMICLK_DEVICE_SHORT "  -  USB FASTBOOT");
-		int mw = tw > gw ? tw : gw;
+		/* Diagonal shine covers the WHOLE hero card (panel + icon +
+		 * title + tag), not just the text lines. */
+		struct nova_rect tr = g_hero_r;
+		int need = tr.w * tr.h;
 
-		tr.x = g_hero_r.x + 130;
-		tr.y = g_hero_r.y + 22;
-		tr.w = g_hero_r.w - 140;
-		if (mw + 8 < tr.w)
-			tr.w = mw + 8;
-		if (tr.w < 0)
-			tr.w = 0;
-		tr.h = 96;
-		g_title_text_r = tr;
+		g_title_card_r = tr;
 		g_title_shine_valid = 0;
 		g_title_shine_dirty = 0;
-		/* ponytail: title snapshot buffer grown only if a later show() needs more. */
-		if (tr.w > 0) {
-			int need = tr.w * tr.h;
-
-			if (!g_title_shine_bg || need > g_title_shine_alloc) {
-				free(g_title_shine_bg);
-				g_title_shine_bg = (u32 *)malloc((size_t)need * 4u);
-				g_title_shine_alloc = g_title_shine_bg ? need : 0;
-			}
-			if (g_title_shine_bg && need <= g_title_shine_alloc) {
-				gfx_save_rect(tr.x, tr.y, tr.w, tr.h,
-					      g_title_shine_bg);
-				g_title_shine_valid = 1;
-				g_title_shine_last_idx = gfx_frame_index();
-			}
+		/* ponytail: card snapshot buffer grown only if a later show() needs more. */
+		if (!g_title_shine_bg || need > g_title_shine_alloc) {
+			free(g_title_shine_bg);
+			g_title_shine_bg = (u32 *)malloc((size_t)need * 4u);
+			g_title_shine_alloc = g_title_shine_bg ? need : 0;
+		}
+		if (g_title_shine_bg && need <= g_title_shine_alloc) {
+			gfx_save_rect(tr.x, tr.y, tr.w, tr.h,
+				      g_title_shine_bg);
+			g_title_shine_valid = 1;
+			g_title_shine_last_idx = gfx_frame_index();
 		}
 	}
 	y += g_hero_r.h + 22;
