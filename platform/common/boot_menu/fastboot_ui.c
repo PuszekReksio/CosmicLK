@@ -927,7 +927,7 @@ static void fb_fill_rect_clip(int x, int y, int w, int h, u32 col,
 
 static void fb_draw_ground_clip(const struct nova_rect *sr, const struct nova_rect *d)
 {
-	fb_fill_rect_clip(sr->x, sr->y + 186, sr->w, 24, 0x4A3520, d);
+	fb_fill_rect_clip(sr->x, sr->y + 186, sr->w, (g_h - (sr->y + 186)), 0x4A3520, d);
 	fb_fill_rect_clip(sr->x, sr->y + 186, sr->w, 8, 0x3FA46A, d);
 	fb_fill_rect_clip(sr->x + sr->w / 6, sr->y + 198, 14, 4, 0x33241A, d);
 	fb_fill_rect_clip(sr->x + sr->w / 2, sr->y + 200, 14, 4, 0x33241A, d);
@@ -1308,7 +1308,7 @@ void novalk_fastboot_ui_show(void)
 	nova_haptic_set_enabled(prefs.haptics);
 	novalk_backlight_set_percent(prefs.brightness);
 
-	if (gfx_init(1) != 0)
+	if (gfx_init(0) != 0)
 		return;
 
 	t = gfx_theme();
@@ -1417,6 +1417,9 @@ void novalk_fastboot_ui_show(void)
 			if (!g_fb_scene_bg) {
 				g_fb_scene_ok = 0;
 			} else {
+				struct nova_rect tall = { sr.x, sr.y, sr.w, g_h - sr.y };
+
+				fb_draw_ground_clip(&sr, &tall);
 				gfx_save_rect(sr.x, sr.y, sr.w, sr.h, g_fb_scene_bg);
 				if (g_fb_scene_on) {
 					int catx, rise, pose;
@@ -1559,6 +1562,8 @@ void novalk_fastboot_ui_tick(void)
 	int prefs_id;
 
 	if (!g_ui_shown)
+		return;
+	if (g_busy)
 		return;
 	fb_scene_tick(now);
 	gfx_glow_tick();

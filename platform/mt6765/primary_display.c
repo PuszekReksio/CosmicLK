@@ -1136,7 +1136,7 @@ fail:
 /* Bounded vsync wait for the composer; never the infinite priamry_display_wait_for_vsync(). */
 int primary_display_wait_for_vsync_timeout(int timeout_ms)
 {
-	if (!pgc->dpmgr_handle)
+	if (!pgc || !pgc->dpmgr_handle || timeout_ms <= 0)
 		return -1;
 	return dpmgr_wait_event_timeout(pgc->dpmgr_handle, DISP_PATH_EVENT_IF_VSYNC, timeout_ms);
 }

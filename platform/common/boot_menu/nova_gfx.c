@@ -12,7 +12,6 @@
 
 extern int get_bat_volt(int times);
 extern int primary_display_get_vsync_interval(void);
-extern int primary_display_wait_for_vsync_timeout(int timeout_ms);
 extern kal_bool pmic_chrdet_status(void);
 
 static const struct nova_theme g_themes[NOVALK_THEME_COUNT] = {
@@ -307,7 +306,6 @@ static unsigned g_stat_presents;
 static unsigned g_stat_vsync_waits;
 static unsigned g_stat_vsync_timeouts;
 static unsigned g_stat_max_present_ms;
-static u32 g_last_sync_idx;
 
 u32 gfx_frame_period_ms(void)
 {
@@ -379,21 +377,7 @@ void gfx_present(void)
 	g_dirty_y1 = 0;
 
 	if (g_shadow && g_bpp == 4u && !g_direct) {
-		/* Sync this frame's copy to vsync, once per frame index.
-		 * A full-screen present (>256 dirty rows) never waits; a
-		 * timeout still presents (no blocking). */
-		if ((u32)(y1 - y0) <= 256u) {
-			u32 idx = gfx_frame_index();
-
-			if (idx != g_last_sync_idx) {
-				int ret = primary_display_wait_for_vsync_timeout((int)gfx_frame_period_ms());
-
-				g_stat_vsync_waits++;
-				if (ret <= 0)
-					g_stat_vsync_timeouts++;
-				g_last_sync_idx = idx;
-			}
-		}
+		/* No RDMA wait in present: its timeout dumps DDP regs in the fastboot thread and hangs fetch. */
 		if (g_fb_stride == (unsigned int)g_w) {
 			memcpy(g_fb + (size_t)y0 * (size_t)g_w,
 			       g_shadow + (size_t)y0 * (size_t)g_w,
