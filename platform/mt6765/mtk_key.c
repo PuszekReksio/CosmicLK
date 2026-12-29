@@ -237,17 +237,18 @@ static int kpd_mems_all_zero(void)
 	return 1;
 }
 
-BOOL mtk_detect_key(unsigned short key) /* key: HW keycode */
+/* Quiet raw key read: identical semantics to mtk_detect_key() without
+ * its dprintf. Caller must call get_kpd_dts_info() first (the
+ * MTK_PMIC_*_KEY macros read kpd_dts_data). */
+static int mtk_key_pressed_raw(unsigned short key)
 {
 #ifdef MACH_FPGA
-	return FALSE;
+	return 0;
 #else
-
 	unsigned short idx, bit, din;
 
-	get_kpd_dts_info();
 	if (key >= KPD_NUM_KEYS)
-		return FALSE;
+		return 0;
 
 	idx = key / 16;
 	bit = key % 16;
@@ -264,12 +265,8 @@ BOOL mtk_detect_key(unsigned short key) /* key: HW keycode */
 		din = 1;
 
 	if (key == MTK_PMIC_PWR_KEY) {
-		/* Power key */
-		if (1 == pmic_detect_powerkey()) {
-			dprintf(ALWAYS, "power key is pressed\n");
-			return TRUE;
-		}
-		return FALSE;
+		/* Power key: PMIC source only, never the matrix bit. */
+		return 1 == pmic_detect_powerkey();
 	}
 
 #ifdef MTK_PMIC_RST_KEY
@@ -280,19 +277,106 @@ BOOL mtk_detect_key(unsigned short key) /* key: HW keycode */
 		 * Accept either source so navigation works whether the key
 		 * is wired to the PMIC or to the keypad matrix.
 		 */
-		if (1 == pmic_detect_homekey()) {
-			dprintf(ALWAYS, "mtk detect key function pmic_detect_homekey pressed\n");
-			return TRUE;
-		}
+		if (1 == pmic_detect_homekey())
+			return 1;
 	}
 #endif
 
-	if (!din) {
-		dprintf(ALWAYS, "key %d is pressed\n", key);
-		return TRUE;
-	}
-	return FALSE;
+	return !din;
 #endif
+}
+
+BOOL mtk_detect_key(unsigned short key) /* key: HW keycode */
+{
+#ifdef MACH_FPGA
+	return FALSE;
+#else
+	int pressed;
+
+	get_kpd_dts_info();
+	pressed = mtk_key_pressed_raw(key);
+	if (!pressed)
+		return FALSE;
+
+	if (key == MTK_PMIC_PWR_KEY) {
+		dprintf(ALWAYS, "power key is pressed\n");
+#ifdef MTK_PMIC_RST_KEY
+	} else if (key == MTK_PMIC_RST_KEY && 1 == pmic_detect_homekey()) {
+		dprintf(ALWAYS, "mtk detect key function pmic_detect_homekey pressed\n");
+#endif
+	} else {
+		dprintf(ALWAYS, "key %d is pressed\n", key);
+	}
+	return TRUE;
+#endif
+}
+
+static int kpd_inited;
+
+unsigned mtk_keys_snapshot(void)
+{
+	unsigned mask = 0;
+
+	get_kpd_dts_info();
+	if (mtk_key_pressed_raw(MTK_PMIC_PWR_KEY))
+		mask |= KEY_BIT_PWR;
+	if (mtk_key_pressed_raw(MT65XX_MENU_SELECT_KEY))
+		mask |= KEY_BIT_VOLUP;
+	if (mtk_key_pressed_raw(MT65XX_MENU_OK_KEY))
+		mask |= KEY_BIT_VOLDN;
+	return mask;
+}
+
+key_combo_t mtk_detect_boot_combo(unsigned timeout_ms)
+{
+	unsigned seen = 0;
+	unsigned elapsed = 0;
+	int prev = -1;
+	int stable = 0;
+
+	if (!timeout_ms)
+		timeout_ms = 300;
+	if (!kpd_inited) {
+		mtk_keypad_init();
+		kpd_inited = 1;
+	}
+
+	/* ponytail: seen is the union over the whole window, so keys pressed
+	 * sequentially (not simultaneously) within timeout_ms combine into
+	 * one combo; upgrade path = require a simultaneous stable mask. */
+	while (elapsed < timeout_ms) {
+		unsigned mask = mtk_keys_snapshot();
+
+		if ((int)mask == prev)
+			stable++;
+		else {
+			prev = (int)mask;
+			stable = 1;
+		}
+		if (stable >= 2) {
+			seen |= mask;
+			if (mask == (KEY_BIT_PWR | KEY_BIT_VOLUP | KEY_BIT_VOLDN))
+				return KEYC_PWR_VOL_BOTH;
+		}
+		mdelay(5);
+		elapsed += 5;
+	}
+
+	if (seen == (KEY_BIT_PWR | KEY_BIT_VOLUP | KEY_BIT_VOLDN))
+		return KEYC_PWR_VOL_BOTH;
+	if (seen == (KEY_BIT_PWR | KEY_BIT_VOLUP))
+		return KEYC_PWR_VOL_UP;
+	if (seen == (KEY_BIT_PWR | KEY_BIT_VOLDN))
+		return KEYC_PWR_VOL_DOWN;
+	if (seen == KEY_BIT_PWR)
+		return KEYC_POWER;
+	if (seen == (KEY_BIT_VOLUP | KEY_BIT_VOLDN))
+		return KEYC_VOL_BOTH;
+	if (seen == KEY_BIT_VOLUP)
+		return KEYC_VOL_UP;
+	if (seen == KEY_BIT_VOLDN)
+		return KEYC_VOL_DOWN;
+	return KEYC_NONE;
 }
 
 BOOL mtk_detect_pmic_just_rst(void)

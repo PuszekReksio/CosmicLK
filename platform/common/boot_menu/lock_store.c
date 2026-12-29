@@ -94,6 +94,10 @@ static void prefs_set_defaults(struct novalk_prefs *p)
 	p->boot_cat_anim = 0;
 	p->title_glow = 0;
 	p->coins_total = 0;
+	/* old records: appended zeroed pad bytes read 0 = NOVALK_KEYACT_NONE */
+	p->key_pwr_volup = NOVALK_KEYACT_NONE;
+	p->key_pwr_voldn = NOVALK_KEYACT_NONE;
+	p->key_pwr_both = NOVALK_KEYACT_NONE;
 }
 
 static void prefs_sanitize(struct novalk_prefs *p)
@@ -139,6 +143,12 @@ static void prefs_sanitize(struct novalk_prefs *p)
 		p->boot_cat_anim = 0;
 	if (p->title_glow > NOVALK_GLOW_OFF)
 		p->title_glow = 0;
+	if (p->key_pwr_volup >= NOVALK_KEYACT_COUNT)
+		p->key_pwr_volup = NOVALK_KEYACT_NONE;
+	if (p->key_pwr_voldn >= NOVALK_KEYACT_COUNT)
+		p->key_pwr_voldn = NOVALK_KEYACT_NONE;
+	if (p->key_pwr_both >= NOVALK_KEYACT_COUNT)
+		p->key_pwr_both = NOVALK_KEYACT_NONE;
 	/* Sesion ilimitada (umbral NOVALK_COINS_UNLIMITED) efimera: nunca se persiste; al reiniciar vuelve a 0 (en RAM de sesion se conserva). */
 	if (p->coins_total >= NOVALK_COINS_UNLIMITED)
 		p->coins_total = 0;
@@ -173,6 +183,9 @@ static void prefs_unpack_from(const struct lock_rec *rec)
 			tmp.boot_cat_anim = 0;
 			tmp.title_glow = 0;
 			tmp.coins_total = 0;
+			tmp.key_pwr_volup = NOVALK_KEYACT_NONE;
+			tmp.key_pwr_voldn = NOVALK_KEYACT_NONE;
+			tmp.key_pwr_both = NOVALK_KEYACT_NONE;
 		}
 		prefs_sanitize(&tmp);
 		cur_prefs = tmp;

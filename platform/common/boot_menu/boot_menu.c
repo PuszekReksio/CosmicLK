@@ -374,6 +374,44 @@ static void menu_shine_tick(int select)
 	g_shine_dirty = 1;
 }
 
+int novalk_combo_direct_boot;
+
+int novalk_combo_apply(void)
+{
+	struct novalk_prefs prefs;
+	key_combo_t combo;
+	u8 act;
+
+	lockstore_init();
+	lockstore_get_prefs(&prefs);
+	combo = mtk_detect_boot_combo(300);
+	switch (combo) {
+	case KEYC_PWR_VOL_UP:
+		act = prefs.key_pwr_volup;
+		break;
+	case KEYC_PWR_VOL_DOWN:
+		act = prefs.key_pwr_voldn;
+		break;
+	case KEYC_PWR_VOL_BOTH:
+		act = prefs.key_pwr_both;
+		break;
+	default:
+		/* NONE/POWER/vol-only: fall through to existing flow */
+		return -1;
+	}
+	switch (act) {
+	case NOVALK_KEYACT_SYSTEM:
+		novalk_combo_direct_boot = 1;
+		return NORMAL_BOOT;
+	case NOVALK_KEYACT_RECOVERY:
+		return RECOVERY_BOOT;
+	case NOVALK_KEYACT_FASTBOOT:
+		return FASTBOOT;
+	default:	/* NONE/MENU: fall through unchanged */
+		return -1;
+	}
+}
+
 void boot_menu_select(void)
 {
 	struct novalk_prefs prefs;

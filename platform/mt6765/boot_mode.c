@@ -156,6 +156,9 @@ void boot_mode_select(void)
 	}
 #endif
 
+{ int cm = novalk_combo_apply();
+  if (cm >= 0) { g_boot_mode = (BOOTMODE)cm; return; } }
+
 #if defined (HAVE_LK_TEXT_MENU)
 	/*If forbidden mode is factory, cacel the factory key detection*/
 	if (g_boot_arg->sec_limit.magic_num == 0x4C4C4C4C) {

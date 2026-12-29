@@ -80,6 +80,12 @@ int lockstore_cred_valid(int type, const char *cred);
 #define NOVALK_AUTOBOOT_SYSTEM	0
 #define NOVALK_AUTOBOOT_FASTBOOT	1
 #define NOVALK_AUTOBOOT_COUNT	2
+#define NOVALK_KEYACT_NONE	0
+#define NOVALK_KEYACT_SYSTEM	1
+#define NOVALK_KEYACT_RECOVERY	2
+#define NOVALK_KEYACT_FASTBOOT	3
+#define NOVALK_KEYACT_MENU	4
+#define NOVALK_KEYACT_COUNT	5
 #define NOVALK_BOOT_VIB_ON	1
 #define NOVALK_BOOT_VIB_OFF	2
 #define NOVALK_CAT_ANIM_ON	1
@@ -114,6 +120,9 @@ struct novalk_prefs {
 	u8  title_glow;
 #define NOVALK_COINS_UNLIMITED 9999u
 	u16 coins_total __attribute__((packed));
+	u8  key_pwr_volup;
+	u8  key_pwr_voldn;
+	u8  key_pwr_both;
 };
 
 #define NOVALK_BOOT_VIB_MS_DEF	90

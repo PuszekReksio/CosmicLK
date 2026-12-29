@@ -2126,7 +2126,7 @@ void mt_boot_init(const struct app_descriptor *app)
 
 	/* recovery and factory keys skip the boot menu, not the lock */
 	if (g_boot_mode == RECOVERY_BOOT || g_boot_mode == FACTORY_BOOT ||
-	    g_boot_mode == ATE_FACTORY_BOOT)
+	    g_boot_mode == ATE_FACTORY_BOOT || novalk_combo_direct_boot)
 		novalk_lock_check();
 
 	/* Will not return */

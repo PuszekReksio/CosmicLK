@@ -33,6 +33,9 @@
 
 void boot_menu_select(void);
 
+int novalk_combo_apply(void);
+extern int novalk_combo_direct_boot;
+
 void novalk_snake_play(int touch_ok);
 void novalk_pacman_play(int touch_ok);
 

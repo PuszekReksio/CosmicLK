@@ -1626,6 +1626,125 @@ static void nova_glow_page(struct novalk_prefs *prefs, int touch_ok)
 	}
 }
 
+static const char *const keyact_lbl[] = {
+	"NONE", "SYSTEM", "RECOVERY", "FASTBOOT", "MENU"
+};
+
+/* Power alone is fixed (opens/confirms in the boot menu); only the
+ * Power+Vol combos held at power-on can be remapped. */
+static void nova_keys_page(struct novalk_prefs *prefs, int touch_ok)
+{
+	struct nova_input in;
+	struct nova_rect back_btn, rows[4];
+	u8 *field[3];
+	int W = gfx_width();
+	int first = 1, i;
+	int x = 0, y = 0, touching;
+
+	static const char *const titles[4] = {
+		"POWER", "POWER + VOL+", "POWER + VOL-",
+		"POWER + VOL+ + VOL-"
+	};
+	static const char *const subs[4] = {
+		"Fixed - opens menu",
+		"Held at power-on",
+		"Held at power-on",
+		"Both vols at power-on"
+	};
+
+	field[0] = &prefs->key_pwr_volup;
+	field[1] = &prefs->key_pwr_voldn;
+	field[2] = &prefs->key_pwr_both;
+
+	for (i = 0; i < 4; i++) {
+		rows[i].x = 24;
+		rows[i].y = 210 + i * 128;
+		rows[i].w = W - 48;
+		rows[i].h = 108;
+	}
+
+	nova_input_init(&in, touch_ok);
+
+	for (;;) {
+		const struct nova_theme *t = gfx_theme();
+
+		app_frame_bg("KEYS", &back_btn, touch_ok);
+		gfx_draw_text_center(W / 2, 156, 2, t->text_dim,
+				     "Action when keys are held at power-on");
+
+		for (i = 0; i < 4; i++) {
+			int fixed = (i == 0);
+			const char *lbl = "FIXED";
+
+			if (!fixed) {
+				int v = *field[i - 1];
+
+				if (v >= NOVALK_KEYACT_COUNT)
+					v = NOVALK_KEYACT_NONE;
+				lbl = keyact_lbl[v];
+			}
+			gfx_draw_glass_panel(&rows[i], 24, 180, 0);
+			gfx_draw_text(rows[i].x + 26, rows[i].y + 22, 2,
+				      fixed ? t->text_dim : 0xFFFFFF, titles[i]);
+			gfx_draw_text(rows[i].x + 26, rows[i].y + 58, 2,
+				      t->text_dim, subs[i]);
+			gfx_draw_pill(rows[i].x + rows[i].w - 176, rows[i].y + 28,
+				      150, 52,
+				      fixed ? t->surface : t->accent,
+				      fixed ? t->text_dim : t->bg_top, lbl, 2);
+		}
+
+		gfx_draw_text_center(W / 2, 740, 2, t->text_dim,
+				     lockstore_writable() ?
+				     "Settings persist across reboots" :
+				     "Session only - flash read-only");
+
+		if (first) {
+			first = 0;
+			gfx_transition_slide(1);
+		} else {
+			gfx_present();
+		}
+
+		for (;;) {
+			int ev = nova_input_poll(&in, &x, &y, &touching);
+
+			if (check_back(ev, x, y, &back_btn)) {
+				lockstore_save_prefs(prefs);
+				nova_input_wait_release(touch_ok, 800);
+				return;
+			}
+
+			if (ev & NEV_TAP) {
+				int tapped = -1;
+
+				if (nova_inside(&rows[0], x, y)) {
+					nova_haptic_error();
+				} else {
+					for (i = 1; i < 4; i++) {
+						if (nova_inside(&rows[i], x, y)) {
+							tapped = i;
+							break;
+						}
+					}
+				}
+				if (tapped > 0) {
+					u8 *f = field[tapped - 1];
+					int v = *f;
+
+					if (v >= NOVALK_KEYACT_COUNT)
+						v = NOVALK_KEYACT_NONE;
+					*f = (u8)((v + 1) % NOVALK_KEYACT_COUNT);
+					nova_haptic_tick();
+					lockstore_save_prefs(prefs);
+					break;
+				}
+			}
+			mdelay(8);
+		}
+	}
+}
+
 static void settings_draw_bl(const struct nova_rect *card,
 			     const struct nova_rect *slider, int pct)
 {
@@ -1664,7 +1783,7 @@ void nova_app_settings(int touch_ok)
 	struct nova_rect back_btn, sw[NOVALK_THEME_COUNT];
 	struct nova_rect slider_r, row_hap, row_tmo, row_diag, row_ab;
 	struct nova_rect row_fmt, row_tz, sb_card, slider_sb;
-	struct nova_rect toggle_hp, slider_hp, btn_sys, btn_glow;
+	struct nova_rect toggle_hp, slider_hp, btn_sys, btn_glow, btn_keys;
 	u32 *snap_bl, *snap_hp, *snap_sb;
 	int W = gfx_width();
 	int first = 1, i;
@@ -1708,6 +1827,10 @@ void nova_app_settings(int touch_ok)
 	btn_glow.y = gfx_status_bar_h() + 14;
 	btn_glow.w = 82;
 	btn_glow.h = 56;
+	btn_keys.x = W - 278;
+	btn_keys.y = gfx_status_bar_h() + 14;
+	btn_keys.w = 82;
+	btn_keys.h = 56;
 
 	snap_bl = (u32 *)malloc((size_t)(W - 48) * 194u * 4u);
 	snap_hp = (u32 *)malloc((size_t)(W - 48) * 194u * 4u);
@@ -1729,6 +1852,10 @@ void nova_app_settings(int touch_ok)
 		gfx_draw_text_center(btn_glow.x + btn_glow.w / 2,
 				      btn_glow.y + (btn_glow.h - 32) / 2,
 				      2, t->accent, "GLOW");
+		gfx_draw_glass_panel(&btn_keys, 18, 175, 0);
+		gfx_draw_text_center(btn_keys.x + btn_keys.w / 2,
+				     btn_keys.y + (btn_keys.h - 32) / 2,
+				     2, t->accent, "KEYS");
 
 		gfx_draw_glass_panel(&theme_card, 26, 180, 0);
 		gfx_draw_text(theme_card.x + 24, theme_card.y + 20, 2, t->accent,
@@ -1864,6 +1991,15 @@ void nova_app_settings(int touch_ok)
 				if (nova_inside(&btn_glow, x, y)) {
 					nova_haptic_tick();
 					nova_glow_page(&prefs, touch_ok);
+					lockstore_get_prefs(&prefs);
+					gfx_set_language(prefs.language);
+					nova_input_init(&in, touch_ok);
+					break;
+				}
+
+				if (nova_inside(&btn_keys, x, y)) {
+					nova_haptic_tick();
+					nova_keys_page(&prefs, touch_ok);
 					lockstore_get_prefs(&prefs);
 					gfx_set_language(prefs.language);
 					nova_input_init(&in, touch_ok);
