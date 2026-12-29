@@ -655,6 +655,8 @@ void platform_init(void)
 	mt_gpio_set_default();
 #endif  // defined(USE_DTB_NO_DWS) && !defined(MACH_FPGA)
 
+	mtk_keys_early_latch();
+
 #ifndef MACH_FPGA
 	PROFILING_START("led init");
 	leds_init();

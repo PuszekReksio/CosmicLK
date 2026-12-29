@@ -55,5 +55,6 @@ BOOL mtk_detect_key(unsigned short key);
 BOOL mtk_detect_pmic_just_rst(void);
 unsigned mtk_keys_snapshot(void);
 key_combo_t mtk_detect_boot_combo(unsigned timeout_ms);
+void mtk_keys_early_latch(void);
 
 #endif /* __MTK_KEY_H__ */

@@ -385,6 +385,20 @@ int novalk_combo_apply(void)
 	lockstore_init();
 	lockstore_get_prefs(&prefs);
 	combo = mtk_detect_boot_combo(300);
+	/* Cold-boot synthesis: a cold boot always involved a Power press
+	 * (that's how the device turned on; PL reports BR_POWER_KEY), but
+	 * the user may have released Power during preloader, before any LK
+	 * sampling. Charger boot reports BR_USB, so it never synthesizes
+	 * here. If that combo's prefs action is NONE/MENU, the act switch
+	 * below still returns -1 and the legacy flow is preserved. */
+	if (g_boot_arg != NULL && g_boot_arg->boot_reason == BR_POWER_KEY) {
+		if (combo == KEYC_VOL_UP)
+			combo = KEYC_PWR_VOL_UP;
+		else if (combo == KEYC_VOL_DOWN)
+			combo = KEYC_PWR_VOL_DOWN;
+		else if (combo == KEYC_VOL_BOTH)
+			combo = KEYC_PWR_VOL_BOTH;
+	}
 	switch (combo) {
 	case KEYC_PWR_VOL_UP:
 		act = prefs.key_pwr_volup;

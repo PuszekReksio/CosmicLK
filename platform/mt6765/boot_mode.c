@@ -157,7 +157,17 @@ void boot_mode_select(void)
 #endif
 
 { int cm = novalk_combo_apply();
-  if (cm >= 0) { g_boot_mode = (BOOTMODE)cm; return; } }
+  if (cm >= 0) {
+    /* SYSTEM direct boot returns before the cosmic_skip_menu clear
+     * below; mirror it so a stale "1" doesn't skip the next menu. */
+    if (cm == NORMAL_BOOT) {
+      char *skip_menu = get_env("cosmic_skip_menu");
+      if (skip_menu && !strcmp(skip_menu, "1")) {
+        if (set_env("cosmic_skip_menu", "0") != 0)
+          dprintf(INFO, "cosmic_skip_menu clear failed!\n");
+      }
+    }
+    g_boot_mode = (BOOTMODE)cm; return; } }
 
 #if defined (HAVE_LK_TEXT_MENU)
 	/*If forbidden mode is factory, cacel the factory key detection*/

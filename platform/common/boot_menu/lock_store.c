@@ -479,22 +479,30 @@ static int area_is_free(const struct lock_part *p)
 	u32 img_size;
 	u64 off;
 
-	if (read_sector(p, 0, sec))
+	if (read_sector(p, 0, sec)) {
+		dprintf(CRITICAL, "[LOCK] area_is_free %s: header read failed size %llu\n", p->name, (unsigned long long)p->size);
 		return 0;
+	}
 
 	magic = *(u32 *)(void *)sec;
 	img_size = *(u32 *)(void *)(sec + 4);
-	if (magic != MTK_IMG_MAGIC)
+	if (magic != MTK_IMG_MAGIC) {
+		dprintf(CRITICAL, "[LOCK] area_is_free %s: bad magic 0x%08x size %llu\n", p->name, magic, (unsigned long long)p->size);
 		return 0;
+	}
 
 	/* The image (payload + header) must end before the guard area. */
-	if ((u64)img_size + SECTOR > p->size - SLOT_AREA - BLANK_GUARD)
+	if ((u64)img_size + SECTOR > p->size - SLOT_AREA - BLANK_GUARD) {
+		dprintf(CRITICAL, "[LOCK] area_is_free %s: img_size %u too large size %llu\n", p->name, img_size, (unsigned long long)p->size);
 		return 0;
+	}
 
 	for (off = p->size - SLOT_AREA - BLANK_GUARD;
 	     off < p->size - SLOT_AREA; off += SECTOR) {
-		if (read_sector(p, off, sec) || !sector_blank(sec))
+		if (read_sector(p, off, sec) || !sector_blank(sec)) {
+			dprintf(CRITICAL, "[LOCK] area_is_free %s: guard not blank/read fail at %llu size %llu\n", p->name, (unsigned long long)off, (unsigned long long)p->size);
 			return 0;
+		}
 	}
 
 	return 1;

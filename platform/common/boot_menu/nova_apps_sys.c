@@ -1640,6 +1640,7 @@ static void nova_keys_page(struct novalk_prefs *prefs, int touch_ok)
 	int W = gfx_width();
 	int first = 1, i;
 	int x = 0, y = 0, touching;
+	int save_failed = 0;
 
 	static const char *const titles[4] = {
 		"POWER", "POWER + VOL+", "POWER + VOL-",
@@ -1695,9 +1696,11 @@ static void nova_keys_page(struct novalk_prefs *prefs, int touch_ok)
 		}
 
 		gfx_draw_text_center(W / 2, 740, 2, t->text_dim,
-				     lockstore_writable() ?
+				     save_failed ?
+				     "NOT SAVED - session only" :
+				     (lockstore_writable() ?
 				     "Settings persist across reboots" :
-				     "Session only - flash read-only");
+				     "Session only - flash read-only"));
 
 		if (first) {
 			first = 0;
@@ -1735,8 +1738,13 @@ static void nova_keys_page(struct novalk_prefs *prefs, int touch_ok)
 					if (v >= NOVALK_KEYACT_COUNT)
 						v = NOVALK_KEYACT_NONE;
 					*f = (u8)((v + 1) % NOVALK_KEYACT_COUNT);
-					nova_haptic_tick();
-					lockstore_save_prefs(prefs);
+					if (lockstore_save_prefs(prefs) == 0) {
+						save_failed = 0;
+						nova_haptic_tick();
+					} else {
+						save_failed = 1;
+						nova_haptic_error();
+					}
 					break;
 				}
 			}

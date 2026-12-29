@@ -312,6 +312,7 @@ BOOL mtk_detect_key(unsigned short key) /* key: HW keycode */
 }
 
 static int kpd_inited;
+static unsigned kpd_latched_mask;
 
 unsigned mtk_keys_snapshot(void)
 {
@@ -327,9 +328,43 @@ unsigned mtk_keys_snapshot(void)
 	return mask;
 }
 
+/* Sensing-only latch before display init: users release Power (held
+ * ~1-2s to power on) before the late boot_mode_select() window, so
+ * PWR+VOL combos would degrade to VOL-only there. Seeds the detector.
+ * Do NOT call mtk_detect_pmic_just_rst() here (clears a flag used later). */
+void mtk_keys_early_latch(void)
+{
+	unsigned elapsed = 0;
+	int prev = -1;
+	int stable = 0;
+
+	if (!kpd_inited) {
+		mtk_keypad_init();
+		kpd_inited = 1;
+	}
+
+	while (elapsed < 300) {
+		unsigned mask = mtk_keys_snapshot();
+
+		if ((int)mask == prev)
+			stable++;
+		else {
+			prev = (int)mask;
+			stable = 1;
+		}
+		if (stable >= 2) {
+			kpd_latched_mask |= mask;
+			if (mask == (KEY_BIT_PWR | KEY_BIT_VOLUP | KEY_BIT_VOLDN))
+				return;
+		}
+		mdelay(5);
+		elapsed += 5;
+	}
+}
+
 key_combo_t mtk_detect_boot_combo(unsigned timeout_ms)
 {
-	unsigned seen = 0;
+	unsigned seen = kpd_latched_mask;
 	unsigned elapsed = 0;
 	int prev = -1;
 	int stable = 0;
@@ -341,9 +376,10 @@ key_combo_t mtk_detect_boot_combo(unsigned timeout_ms)
 		kpd_inited = 1;
 	}
 
-	/* ponytail: seen is the union over the whole window, so keys pressed
-	 * sequentially (not simultaneously) within timeout_ms combine into
-	 * one combo; upgrade path = require a simultaneous stable mask. */
+	/* ponytail: seen is seeded from the early latch and unioned over the
+	 * whole window, so keys pressed sequentially (not simultaneously)
+	 * within timeout_ms combine into one combo; upgrade path = require
+	 * a simultaneous stable mask. */
 	while (elapsed < timeout_ms) {
 		unsigned mask = mtk_keys_snapshot();
 
