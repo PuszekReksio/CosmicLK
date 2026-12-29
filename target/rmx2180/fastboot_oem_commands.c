@@ -137,6 +137,8 @@ static void cmd_oem_novalk_reboot_menu(const char *arg, void *data, unsigned sz)
 	(void)data;
 	(void)sz;
 
+	/* show the boot menu on next boot */
+	set_env("cosmic_skip_menu", "0");
 	fastboot_okay("");
 	udc_stop();
 	mdelay(300);

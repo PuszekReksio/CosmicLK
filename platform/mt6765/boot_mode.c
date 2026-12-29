@@ -159,9 +159,10 @@ void boot_mode_select(void)
 int combo_skip_keys = 0;
 { int cm = novalk_combo_apply();
   if (cm >= 0) {
-    /* SYSTEM direct boot returns before the cosmic_skip_menu clear
-     * below; mirror it so a stale "1" doesn't skip the next menu. */
-    if (cm == NORMAL_BOOT) {
+    /* Direct combo boot returns before the cosmic_skip_menu clear
+     * below; mirror it for every combo result so a stale "1" doesn't
+     * skip the next menu. */
+    {
       char *skip_menu = get_env("cosmic_skip_menu");
       if (skip_menu && !strcmp(skip_menu, "1")) {
         if (set_env("cosmic_skip_menu", "0") != 0)
@@ -348,7 +349,9 @@ if (!combo_skip_keys) {
 #endif
 
 #ifdef MTK_KERNEL_POWER_OFF_CHARGING
-	if (kernel_power_off_charging_detection()) {
+	/* Explicit MENU combo must reach the menu even on charger; the
+	 * live powerkey sample may already be released by now. */
+	if (!combo_skip_keys && kernel_power_off_charging_detection()) {
 		dprintf(CRITICAL, " < Kernel Power Off Charging Detection Ok> \n");
 		return;
 	} else {

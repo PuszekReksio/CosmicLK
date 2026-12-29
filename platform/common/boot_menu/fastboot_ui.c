@@ -8,6 +8,7 @@
 #include <platform/mtk_key.h>
 #include <video.h>
 #include <boot_menu.h>
+#include <env.h>
 #include <platform/mt_rtc.h>
 #include <platform/mtk_wdt.h>
 #include <platform/timer.h>
@@ -39,7 +40,7 @@ struct fb_info_row {
 	u32 color;
 };
 
-enum { FB_BTN_SYSTEM = 0, FB_BTN_RECOVERY = 1, FB_BTN_POWEROFF = 2, FB_BTN_COUNT = 3 };
+enum { FB_BTN_MENU = 0, FB_BTN_RECOVERY = 1, FB_BTN_POWEROFF = 2, FB_BTN_COUNT = 3 };
 
 static int g_ui_shown;
 static int g_ui_usb;
@@ -745,8 +746,8 @@ static void fb_paint_console(void)
 
 static void fb_paint_button(int idx, int pressed)
 {
-	static const char *const lbl[FB_BTN_COUNT] = { "SYSTEM", "RECOVERY", "POWER OFF" };
-	static const int ico[FB_BTN_COUNT] = { ICON_SYSTEM, ICON_RECOVERY, ICON_POWER };
+	static const char *const lbl[FB_BTN_COUNT] = { "MENU", "RECOVERY", "POWER OFF" };
+	static const int ico[FB_BTN_COUNT] = { ICON_BACK, ICON_RECOVERY, ICON_POWER };
 	static const u32 top[FB_BTN_COUNT] = { 0x22C55E, 0xF59E0B, 0xEF4444 };
 	static const u32 bot[FB_BTN_COUNT] = { 0x059669, 0xEA580C, 0xB91C1C };
 	const struct nova_rect *r = &g_btn_r[idx];
@@ -1203,7 +1204,8 @@ static void fb_action(int idx)
 	nova_haptic_stop();
 	mdelay(300);
 
-	if (idx == FB_BTN_SYSTEM) {
+	if (idx == FB_BTN_MENU) {
+		set_env("cosmic_skip_menu", "0");
 		Set_Clr_RTC_PDN1_bit13(false);
 		Set_RTC_Recovery_Mode(false);
 		mtk_arch_reset(1);
@@ -1232,9 +1234,11 @@ static int fb_touch_thread(void *arg)
 	int miss = 0;
 	int tx, ty, i;
 	/* Physical-key selection: VOL+ / VOL- move, POWER confirms. */
-	int sel = FB_BTN_SYSTEM;
+	int sel = FB_BTN_MENU;
 	unsigned prev_kmask = 0;
 	int kmask_seeded = 0;
+	int pulse_tick = 0;
+	int pulse_phase = 0;
 
 	(void)arg;
 
@@ -1261,7 +1265,14 @@ static int fb_touch_thread(void *arg)
 			thread_sleep(16);
 			continue;
 		}
-		if (kedge & KEY_BIT_PWR) {
+		/* Explicit all-buttons combo = menu request (matches the
+		 * boot-time KEYC_PWR_VOL_BOTH -> MENU prefs action). Live
+		 * mask plus a fresh PWR edge: a combo merely held across
+		 * entry produces no edge (edges are seeded) and must not fire. */
+		if (kmask == (KEY_BIT_PWR | KEY_BIT_VOLUP | KEY_BIT_VOLDN) &&
+		    (kedge & KEY_BIT_PWR)) {
+			fb_action(FB_BTN_MENU);
+		} else if (kedge & KEY_BIT_PWR) {
 			fb_paint_button(sel, 1);
 			gfx_present();
 			fb_action(sel);
@@ -1293,6 +1304,27 @@ static int fb_touch_thread(void *arg)
 			}
 		} else if (latched && ++miss >= 4) {
 			latched = 0;
+		}
+		/* ponytail: repaint-based pulse at ~10fps, upgrade path =
+		 * alpha-blended fade if tearing shows. Only reached when
+		 * not fb_touch_blocked() (that path continues above). */
+		if (++pulse_tick >= 6) {
+			const struct nova_theme *t = gfx_theme();
+			const struct nova_rect *r = &g_btn_r[sel];
+			int tri, inset;
+
+			pulse_tick = 0;
+			pulse_phase = (pulse_phase + 1) % 8;
+			tri = pulse_phase < 4 ? pulse_phase : 7 - pulse_phase;
+			inset = 2 + tri;
+			fb_paint_button(sel, 1);
+			gfx_stroke_rrect(r->x - inset, r->y - inset,
+					r->w + 2 * inset,
+					r->h + 2 * inset,
+					24 + inset, 2,
+					gfx_lerp_color(t->accent, 0xFFFFFF,
+						       tri * 333, 1000));
+			gfx_present();
 		}
 		thread_sleep(16);
 	}

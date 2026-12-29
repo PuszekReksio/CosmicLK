@@ -500,6 +500,13 @@ void boot_menu_select(void)
 		timeout_active = 1;
 		timeout_start = get_timer(0);
 	}
+	/* Held-at-entry keys were seeded by nova_input_init and produce
+	 * no event to cancel the timeout; mirror the in-loop cancel
+	 * (timeout_active=0, tot=0 hides the bar) for this entry. */
+	if (in.up || in.dn || in.pwr) {
+		timeout_active = 0;
+		timeout_tot_ms = 0;
+	}
 
 	menu_draw_all(select, power_armed, timeout_tot_ms, timeout_tot_ms,
 		      prefs.touch_diag, prefs.auto_boot_dest);
