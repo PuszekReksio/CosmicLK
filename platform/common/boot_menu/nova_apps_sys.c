@@ -794,7 +794,7 @@ void nova_app_logs(int touch_ok)
 	btn_src.w = 168;
 	btn_src.h = 56;
 	btn_src.x = W - 24 - btn_src.w;
-	btn_src.y = NOVA_STATUS_BAR_H + 14;
+	btn_src.y = gfx_status_bar_h() + 14;
 
 	{
 		int stored = total > LOG_MAX_LINES ? LOG_MAX_LINES : total;
