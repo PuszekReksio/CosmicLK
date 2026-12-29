@@ -932,6 +932,27 @@ static void fb_draw_ground_clip(const struct nova_rect *sr, const struct nova_re
 	fb_fill_rect_clip(sr->x + sr->w / 6, sr->y + 198, 14, 4, 0x33241A, d);
 	fb_fill_rect_clip(sr->x + sr->w / 2, sr->y + 200, 14, 4, 0x33241A, d);
 	fb_fill_rect_clip(sr->x + 5 * sr->w / 6, sr->y + 198, 14, 4, 0x33241A, d);
+	{ /* earth texture: strata bands + deterministic speckles/pebbles */
+		int gy, gx, y0, y1;
+
+		fb_fill_rect_clip(sr->x, sr->y + 186 + 12, sr->w, 3, 0x3A2817, d);
+		fb_fill_rect_clip(sr->x, sr->y + 186 + 22, sr->w, 2, 0x5A4028, d);
+		y0 = sr->y + 186 + 9;
+		if (y0 < d->y) y0 = d->y;
+		y1 = g_h;
+		if (y1 > d->y + d->h) y1 = d->y + d->h;
+		for (gy = y0; gy < y1 - 2; gy += 7) {
+			for (gx = sr->x + 3; gx < sr->x + sr->w - 3; gx += 11) {
+				unsigned int v = (unsigned int)(gx * 374761393 + gy * 668265263);
+
+				v = (v ^ (v >> 13)) * 1274126177u;
+				if ((v & 7u) == 0u)
+					fb_fill_rect_clip(gx, gy, 3, 2, (v & 16u) ? 0x33241A : 0x6B4E30, d);
+				else if ((v & 255u) == 200u)
+					fb_fill_rect_clip(gx, gy, 6, 3, 0x8A6F4D, d);
+			}
+		}
+	}
 }
 
 static void fb_draw_block_coin(const struct nova_rect *sr, int p_ciclo)
