@@ -88,6 +88,7 @@ static struct nova_rect g_cards[BOOT_MENU_ENTRIES];
 static u32 *g_shine_bg;
 static int g_shine_idx = -1, g_shine_dirty, g_shine_alloc;
 static u32 g_shine_last_idx;
+static u32 g_timeout_last_idx;
 #define SHINE_PERIOD_MS	2600u
 #define SHINE_SWEEP_MS	1100u
 #define SHINE_HALF_W	110
@@ -506,6 +507,7 @@ void boot_menu_select(void)
 		timeout_tot_ms = (int)prefs.boot_timeout * 1000;
 		timeout_active = 1;
 		timeout_start = get_timer(0);
+		g_timeout_last_idx = gfx_frame_index();
 	}
 	/* Held-at-entry keys were seeded by nova_input_init and produce
 	 * no event to cancel the timeout; mirror the in-loop cancel
@@ -646,6 +648,26 @@ void boot_menu_select(void)
 						      prefs.auto_boot_dest);
 					gfx_present();
 					continue;
+				}
+			} else if (gfx_frame_due(&g_timeout_last_idx)) {
+				/* Bar-only per-frame update at panel rate
+				 * (gfx_frame_due ~90Hz on borag); text/panel
+				 * still refreshed by the 1s branch above.
+				 * No snapshot needed: progress redraws the
+				 * full track first. */
+				int bar_w = g_cards[0].w - 56;
+				int bar_x = g_cards[0].x + 28;
+				int bar_y = g_timer_y + 50;
+				int rem = timeout_tot_ms - (int)get_timer(timeout_start);
+
+				if (rem > 0) {
+					const struct nova_theme *t = gfx_theme();
+					u32 fw = (u32)rem * (u32)bar_w / (u32)timeout_tot_ms;
+
+					gfx_fill_rrect(bar_x, bar_y, bar_w, 10, 5, t->border);
+					if (fw > 0)
+						gfx_fill_rrect(bar_x, bar_y, fw < 10 ? 10 : (int)fw, 10, 5, t->accent);
+					gfx_present();
 				}
 			}
 		} else if (get_timer(last_tick) >= 1000) {

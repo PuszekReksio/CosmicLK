@@ -116,6 +116,28 @@ static struct nova_rect g_usb_r;
 static struct nova_rect g_log_r;
 static struct nova_rect g_btn_r[FB_BTN_COUNT];
 
+/* Boot-menu shine, cloned parameters (boot_menu.c menu_shine_tick). */
+/* ponytail: snapshot buffers are fixed-size-per-button / per title text
+ * rect; all buttons share one size, the title rect grows only on show(). */
+#define FB_SHINE_PERIOD_MS	2600u
+#define FB_SHINE_SWEEP_MS	1100u
+#define FB_SHINE_PEAK_A		100
+#define FB_SHINE_HALF_W		110
+#define FB_SHINE_HALF_H		44
+static u32 *g_btn_shine_bg;
+static int g_btn_shine_alloc;
+static int g_btn_shine_valid;
+static int g_btn_shine_dirty;
+static int g_btn_shine_sel = -1;
+static int g_btn_shine_dead;
+static u32 g_btn_shine_last_idx;
+static struct nova_rect g_title_text_r;
+static u32 *g_title_shine_bg;
+static int g_title_shine_alloc;
+static int g_title_shine_valid;
+static int g_title_shine_dirty;
+static u32 g_title_shine_last_idx;
+
 /* Jumper-cat scene under the buttons (ported from boot_menu.c). */
 #define FB_SCENE_H	210
 #define FB_SCENE_TICKS	28
@@ -758,6 +780,219 @@ static void fb_paint_button(int idx, int pressed)
 	gfx_draw_text_center(r->x + r->w / 2, r->y + 92, 2, 0xFFFFFF, lbl[idx]);
 }
 
+/* ---- shine: selected button (upward) + hero title (diagonal) ---- */
+
+/* Envelope identical to boot_menu.c menu_shine_tick: 180ms in, plateau, 200ms out. */
+static int fb_shine_a_peak(unsigned long ph)
+{
+	if (ph < 180)
+		return (int)ph * 255 / 180 * FB_SHINE_PEAK_A / 255;
+	if (ph > 900)
+		return (int)(FB_SHINE_SWEEP_MS - ph) * 255 / 200 *
+		       FB_SHINE_PEAK_A / 255;
+	return FB_SHINE_PEAK_A;
+}
+
+static void fb_title_shine_clean(void)
+{
+	const struct nova_rect *r = &g_title_text_r;
+
+	gfx_restore_rect(r->x, r->y, r->w, r->h, g_title_shine_bg);
+	gfx_present();
+	g_title_shine_dirty = 0;
+}
+
+static void fb_title_shine_tick(void)
+{
+	struct novalk_prefs prefs;
+	const struct nova_rect *r;
+	unsigned long ph = 0;
+	int a_peak, cx, y;
+
+	if (!g_title_shine_valid || !g_title_shine_bg)
+		return;
+	r = &g_title_text_r;
+	if (g_busy) {
+		if (g_title_shine_dirty)
+			fb_title_shine_clean();
+		return;
+	}
+	lockstore_get_prefs(&prefs);
+	if (!novalk_glow_enabled(&prefs)) {
+		if (g_title_shine_dirty)
+			fb_title_shine_clean();
+		return;
+	}
+	if (!gfx_frame_due(&g_title_shine_last_idx))
+		return;
+	ph = get_timer(0) % FB_SHINE_PERIOD_MS;
+	if (ph >= FB_SHINE_SWEEP_MS) {
+		if (g_title_shine_dirty)
+			fb_title_shine_clean();
+		return;
+	}
+	a_peak = fb_shine_a_peak(ph);
+	if (a_peak == 0) {
+		if (g_title_shine_dirty)
+			fb_title_shine_clean();
+		return;
+	}
+
+	cx = (r->x - 158) + (r->w + 316) * (int)ph / (int)FB_SHINE_SWEEP_MS;
+
+	gfx_restore_rect(r->x, r->y, r->w, r->h, g_title_shine_bg);
+	for (y = r->y; y < r->y + r->h; y++) {
+		int row_cx = cx + (y - (r->y + r->h / 2)) / 2;
+		int s;
+
+		for (s = -FB_SHINE_HALF_W; s < FB_SHINE_HALF_W; s += 16) {
+			int d = s + 8;
+			int a, x0, x1;
+
+			if (d < 0)
+				d = -d;
+			a = a_peak * (FB_SHINE_HALF_W - d) *
+			    (FB_SHINE_HALF_W - d) /
+			    (FB_SHINE_HALF_W * FB_SHINE_HALF_W);
+			x0 = row_cx + s;
+			if (x0 < r->x)
+				x0 = r->x;
+			x1 = row_cx + s + 16;
+			if (x1 > r->x + r->w)
+				x1 = r->x + r->w;
+			if (a > 0 && x1 > x0)
+				gfx_fill_rect_alpha(x0, y, x1 - x0, 1,
+						    0xFFFFFF, (u8)a);
+		}
+	}
+	gfx_present();
+	g_title_shine_dirty = 1;
+}
+
+#ifdef MTK_TPD_SUPPORT
+static void fb_btn_shine_snapshot(int sel)
+{
+	const struct nova_rect *r = &g_btn_r[sel];
+	int need = r->w * r->h;
+
+	g_btn_shine_valid = 0;
+	g_btn_shine_dirty = 0;
+	g_btn_shine_sel = sel;
+	if (g_btn_shine_dead)
+		return;
+	if (!g_btn_shine_bg) {
+		g_btn_shine_bg = (u32 *)malloc((size_t)need * 4u);
+		if (!g_btn_shine_bg) {
+			g_btn_shine_dead = 1;	/* plain pressed paint fallback */
+			return;
+		}
+		g_btn_shine_alloc = need;
+	}
+	if (need > g_btn_shine_alloc)
+		return;
+	gfx_save_rect(r->x, r->y, r->w, r->h, g_btn_shine_bg);
+	g_btn_shine_valid = 1;
+	g_btn_shine_last_idx = gfx_frame_index();
+}
+
+static void fb_btn_shine_clean(void)
+{
+	const struct nova_rect *r;
+
+	if (!g_btn_shine_bg || g_btn_shine_sel < 0 ||
+	    g_btn_shine_sel >= FB_BTN_COUNT) {
+		g_btn_shine_dirty = 0;
+		return;
+	}
+	r = &g_btn_r[g_btn_shine_sel];
+	gfx_restore_rect(r->x, r->y, r->w, r->h, g_btn_shine_bg);
+	gfx_present();
+	g_btn_shine_dirty = 0;
+}
+
+static void fb_btn_shine_tick(int sel)
+{
+	struct novalk_prefs prefs;
+	const struct nova_rect *r;
+	unsigned long ph = 0;
+	int a_peak, cy, x;
+
+	if (g_btn_shine_sel != sel) {
+		/* show() repainted every button unpressed (sel reset to -1):
+		 * repaint pressed once and re-snapshot. */
+		fb_paint_button(sel, 1);
+		fb_btn_shine_snapshot(sel);
+		gfx_present();
+		if (!g_btn_shine_valid)
+			return;
+	}
+	if (!g_btn_shine_valid || !g_btn_shine_bg)
+		return;
+	r = &g_btn_r[sel];
+
+	lockstore_get_prefs(&prefs);
+	if (!novalk_glow_enabled(&prefs)) {
+		if (g_btn_shine_dirty)
+			fb_btn_shine_clean();
+		return;
+	}
+	if (!gfx_frame_due(&g_btn_shine_last_idx))
+		return;
+	ph = get_timer(0) % FB_SHINE_PERIOD_MS;
+	if (ph >= FB_SHINE_SWEEP_MS) {
+		if (g_btn_shine_dirty)
+			fb_btn_shine_clean();
+		return;
+	}
+	a_peak = fb_shine_a_peak(ph);
+	if (a_peak == 0) {
+		if (g_btn_shine_dirty)
+			fb_btn_shine_clean();
+		return;
+	}
+
+	/* Upward sweep: center starts 80px below the bottom, ends 80px above the top. */
+	cy = (r->y + r->h + 80) - (r->h + 160) * (int)ph /
+	     (int)FB_SHINE_SWEEP_MS;
+
+	gfx_restore_rect(r->x, r->y, r->w, r->h, g_btn_shine_bg);
+	for (x = r->x; x < r->x + r->w; x++) {
+		int m = x - r->x;
+		int mr = r->x + r->w - 1 - x;
+		int ins, s, ylo, yhi;
+
+		if (mr < m)
+			m = mr;
+		if (m > 24)
+			m = 24;
+		ins = 24 - m;
+		ylo = r->y + ins;
+		yhi = r->y + r->h - ins;
+		for (s = -FB_SHINE_HALF_H; s < FB_SHINE_HALF_H; s += 8) {
+			int d = s + 4;
+			int a, y0, y1;
+
+			if (d < 0)
+				d = -d;
+			a = a_peak * (FB_SHINE_HALF_H - d) *
+			    (FB_SHINE_HALF_H - d) /
+			    (FB_SHINE_HALF_H * FB_SHINE_HALF_H);
+			y0 = cy + s;
+			if (y0 < ylo)
+				y0 = ylo;
+			y1 = cy + s + 8;
+			if (y1 > yhi)
+				y1 = yhi;
+			if (a > 0 && y1 > y0)
+				gfx_fill_rect_alpha(x, y0, 1, y1 - y0,
+						    0xFFFFFF, (u8)a);
+		}
+	}
+	gfx_present();
+	g_btn_shine_dirty = 1;
+}
+#endif
+
 /* ---- jumper-cat scene (ported from boot_menu.c) ---- */
 
 static void fb_coins_flush(void)
@@ -1237,8 +1472,6 @@ static int fb_touch_thread(void *arg)
 	int sel = FB_BTN_MENU;
 	unsigned prev_kmask = 0;
 	int kmask_seeded = 0;
-	int pulse_tick = 0;
-	int pulse_phase = 0;
 
 	(void)arg;
 
@@ -1247,6 +1480,7 @@ static int fb_touch_thread(void *arg)
 
 	mtk_keypad_init();
 	fb_paint_button(sel, 1);
+	fb_btn_shine_snapshot(sel);
 	gfx_present();
 
 	for (;;) {
@@ -1262,6 +1496,8 @@ static int fb_touch_thread(void *arg)
 			/* the finger has to lift again afterwards */
 			latched = 1;
 			miss = 0;
+			if (g_btn_shine_dirty)
+				fb_btn_shine_clean();
 			thread_sleep(16);
 			continue;
 		}
@@ -1275,14 +1511,19 @@ static int fb_touch_thread(void *arg)
 		} else if (kedge & KEY_BIT_PWR) {
 			fb_paint_button(sel, 1);
 			gfx_present();
+			if (g_btn_shine_dirty)
+				fb_btn_shine_clean();
 			fb_action(sel);
 		} else if (kedge & (KEY_BIT_VOLUP | KEY_BIT_VOLDN)) {
+			if (g_btn_shine_dirty)
+				fb_btn_shine_clean();
 			fb_paint_button(sel, 0);
 			if (kedge & KEY_BIT_VOLUP)
 				sel = (sel + FB_BTN_COUNT - 1) % FB_BTN_COUNT;
 			else
 				sel = (sel + 1) % FB_BTN_COUNT;
 			fb_paint_button(sel, 1);
+			fb_btn_shine_snapshot(sel);
 			gfx_present();
 			nova_haptic_tick();
 		}
@@ -1305,27 +1546,7 @@ static int fb_touch_thread(void *arg)
 		} else if (latched && ++miss >= 4) {
 			latched = 0;
 		}
-		/* ponytail: repaint-based pulse at ~10fps, upgrade path =
-		 * alpha-blended fade if tearing shows. Only reached when
-		 * not fb_touch_blocked() (that path continues above). */
-		if (++pulse_tick >= 6) {
-			const struct nova_theme *t = gfx_theme();
-			const struct nova_rect *r = &g_btn_r[sel];
-			int tri, inset;
-
-			pulse_tick = 0;
-			pulse_phase = (pulse_phase + 1) % 8;
-			tri = pulse_phase < 4 ? pulse_phase : 7 - pulse_phase;
-			inset = 2 + tri;
-			fb_paint_button(sel, 1);
-			gfx_stroke_rrect(r->x - inset, r->y - inset,
-					r->w + 2 * inset,
-					r->h + 2 * inset,
-					24 + inset, 2,
-					gfx_lerp_color(t->accent, 0xFFFFFF,
-						       tri * 333, 1000));
-			gfx_present();
-		}
+		fb_btn_shine_tick(sel);
 		thread_sleep(16);
 	}
 
@@ -1433,6 +1654,40 @@ void novalk_fastboot_ui_show(void)
 	gfx_draw_text_shadow(g_hero_r.x + 134, g_hero_r.y + 26, 3, 0xFFFFFF, "FASTBOOT MODE");
 	gfx_draw_text(g_hero_r.x + 134, g_hero_r.y + 82, 2, t->accent,
 		      COSMICLK_DEVICE_SHORT "  -  USB FASTBOOT");
+	{
+		struct nova_rect tr;
+		int tw = gfx_text_width(3, "FASTBOOT MODE");
+		int gw = gfx_text_width(2, COSMICLK_DEVICE_SHORT "  -  USB FASTBOOT");
+		int mw = tw > gw ? tw : gw;
+
+		tr.x = g_hero_r.x + 130;
+		tr.y = g_hero_r.y + 22;
+		tr.w = g_hero_r.w - 140;
+		if (mw + 8 < tr.w)
+			tr.w = mw + 8;
+		if (tr.w < 0)
+			tr.w = 0;
+		tr.h = 96;
+		g_title_text_r = tr;
+		g_title_shine_valid = 0;
+		g_title_shine_dirty = 0;
+		/* ponytail: title snapshot buffer grown only if a later show() needs more. */
+		if (tr.w > 0) {
+			int need = tr.w * tr.h;
+
+			if (!g_title_shine_bg || need > g_title_shine_alloc) {
+				free(g_title_shine_bg);
+				g_title_shine_bg = (u32 *)malloc((size_t)need * 4u);
+				g_title_shine_alloc = g_title_shine_bg ? need : 0;
+			}
+			if (g_title_shine_bg && need <= g_title_shine_alloc) {
+				gfx_save_rect(tr.x, tr.y, tr.w, tr.h,
+					      g_title_shine_bg);
+				g_title_shine_valid = 1;
+				g_title_shine_last_idx = gfx_frame_index();
+			}
+		}
+	}
 	y += g_hero_r.h + 22;
 
 	g_info_r.x = mx;
@@ -1472,6 +1727,11 @@ void novalk_fastboot_ui_show(void)
 		g_btn_r[i].h = 136;
 		fb_paint_button(i, 0);
 	}
+	/* Touch thread persists across show() re-entry: force its lazy
+	 * repaint + re-snapshot of the selected button (band is gone). */
+	g_btn_shine_valid = 0;
+	g_btn_shine_dirty = 0;
+	g_btn_shine_sel = -1;
 
 	{
 		struct nova_rect sr;
@@ -1646,6 +1906,7 @@ void novalk_fastboot_ui_tick(void)
 
 	if (!g_ui_shown)
 		return;
+	fb_title_shine_tick();
 	if (g_busy)
 		return;
 	fb_scene_tick(now);
