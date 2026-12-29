@@ -421,7 +421,13 @@ int novalk_combo_apply(void)
 		return RECOVERY_BOOT;
 	case NOVALK_KEYACT_FASTBOOT:
 		return FASTBOOT;
-	default:	/* NONE/MENU: fall through unchanged */
+	case NOVALK_KEYACT_MENU:
+		/* Explicit menu request: -2 tells boot_mode_select to skip
+		 * the legacy RTC/BCB/key windows (which would reinterpret
+		 * the still-held Vol keys, e.g. borag Vol+ -> recovery)
+		 * and fall through to the boot menu. NONE keeps -1. */
+		return -2;
+	default:	/* NONE: fall through unchanged (legacy preserved) */
 		return -1;
 	}
 }

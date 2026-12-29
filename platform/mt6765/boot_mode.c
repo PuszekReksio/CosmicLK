@@ -156,6 +156,7 @@ void boot_mode_select(void)
 	}
 #endif
 
+int combo_skip_keys = 0;
 { int cm = novalk_combo_apply();
   if (cm >= 0) {
     /* SYSTEM direct boot returns before the cosmic_skip_menu clear
@@ -167,7 +168,20 @@ void boot_mode_select(void)
           dprintf(INFO, "cosmic_skip_menu clear failed!\n");
       }
     }
-    g_boot_mode = (BOOTMODE)cm; return; } }
+    g_boot_mode = (BOOTMODE)cm; return; }
+  if (cm == -2) {
+    /* Explicit MENU combo: skip the legacy RTC/BCB/key windows below
+     * (still-held Vol keys would otherwise hijack to recovery/fastboot)
+     * and clear cosmic_skip_menu so the menu gate actually shows. */
+    char *skip_menu;
+    combo_skip_keys = 1;
+    skip_menu = get_env("cosmic_skip_menu");
+    if (skip_menu && !strcmp(skip_menu, "1")) {
+      if (set_env("cosmic_skip_menu", "0") != 0)
+        dprintf(INFO, "cosmic_skip_menu clear failed!\n");
+    }
+  } }
+(void)combo_skip_keys;
 
 #if defined (HAVE_LK_TEXT_MENU)
 	/*If forbidden mode is factory, cacel the factory key detection*/
@@ -220,6 +234,7 @@ void boot_mode_select(void)
 	 * command, and a key held during the 50 ms power-on window.
 	 * boot_mode_select() returns void, so set g_boot_mode and return.
 	 */
+if (!combo_skip_keys) {
 #ifndef CFG_MTK_WDT_COMMON
 	if (Check_RTC_Recovery_Mode()) {
 #else
@@ -264,6 +279,7 @@ void boot_mode_select(void)
 #endif
 		}
 	}
+	} /* !combo_skip_keys */
 #endif
 #else
 

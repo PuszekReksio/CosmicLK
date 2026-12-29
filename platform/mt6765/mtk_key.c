@@ -149,15 +149,28 @@ void enable_PMIC_kpd_clock(void)
 }
 
 /* 0..2 cleared (pressed) matrix lines is a plausible key press; more than
- * that means the controller is not scanning a real matrix. */
+ * that means the controller is not scanning a real matrix. The known
+ * Power/Vol+/Vol- lines are excluded from the count: holding all three
+ * buttons during init legitimately clears 3 lines, and tripping this
+ * check then would disable KP_EN and lose matrix VOL- for the whole boot
+ * (VOL+ would still read via the PMIC homekey, so combos misdecode). */
 static int kpd_mems_sane(void)
 {
-	int i;
+	int i, k;
 	int pressed = 0;
+	unsigned known[3];
 
+	get_kpd_dts_info();
+	known[0] = MTK_PMIC_PWR_KEY;
+	known[1] = MT65XX_MENU_SELECT_KEY;
+	known[2] = MT65XX_MENU_OK_KEY;
 	for (i = 0; i < KPD_NUM_MEMS; i++) {
 		u32 bits = ~DRV_Reg32(KP_MEM1 + (i << 2)) & 0xffff;
 
+		for (k = 0; k < 3; k++) {
+			if (known[k] / 16 == (unsigned)i)
+				bits &= ~(1u << (known[k] % 16));
+		}
 		while (bits) {
 			pressed++;
 			bits &= bits - 1;
