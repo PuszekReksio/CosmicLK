@@ -153,11 +153,16 @@ static void menu_layout(void)
 static void menu_power_off(void)
 {
 	int i;
+	struct novalk_prefs p;
 
-	nova_haptic_stop();
 	gfx_clear_bg();
 	gfx_draw_text_center(g_w / 2, g_h / 2 - 24, 3, gfx_theme()->text, "POWERING OFF...");
 	gfx_present_full();
+
+	lockstore_get_prefs(&p);
+	nova_haptic_set_enabled(p.haptics);
+	nova_haptic_set_level(p.haptic_level);
+	{ int bv_ms = novalk_boot_vib_ms_eff(&p); int bv_lvl = novalk_boot_vib_level_eff(&p); if (p.boot_vib != NOVALK_BOOT_VIB_OFF && p.haptics && bv_lvl > 0) { nova_haptic_pulse_ex(bv_ms, bv_lvl); { ulong t0 = get_timer(0); while (get_timer(t0) < (ulong)bv_ms) { nova_haptic_service(); mdelay(10); } } nova_haptic_stop(); } }
 
 	rtc_bbpu_power_down();
 	for (i = 0; i < 10; i++) {
@@ -520,6 +525,14 @@ static void menu_trans_begin(int from, int to, int erase_timer,
 	*trans_active = 1;
 }
 
+static void novalk_boot_vib(const struct novalk_prefs *p)
+{
+	nova_haptic_set_enabled(p->haptics);
+	nova_haptic_set_level(p->haptic_level);
+	/* stock power-on vibration; skip on warm reboots */
+	{ int bv_lvl = novalk_boot_vib_level_eff(p); int bv_ms = novalk_boot_vib_ms_eff(p); if (p->boot_vib != NOVALK_BOOT_VIB_OFF && p->haptics && bv_lvl > 0 && !rtc_2sec_boot_check() && mtk_wdt_boot_check() == WDT_NOT_WDT_REBOOT) { nova_haptic_pulse_ex(bv_ms, bv_lvl); mdelay(bv_ms); nova_haptic_service(); } }
+}
+
 int novalk_combo_direct_boot;
 
 int novalk_combo_apply(void)
@@ -579,6 +592,10 @@ int novalk_combo_apply(void)
 		/* NONE/POWER/vol-only: fall through to existing flow */
 		return -1;
 	}
+	if (combo == KEYC_POWER &&
+	    (act == NOVALK_KEYACT_SYSTEM || act == NOVALK_KEYACT_RECOVERY ||
+	     act == NOVALK_KEYACT_FASTBOOT))
+		novalk_boot_vib(&prefs);
 	switch (act) {
 	case NOVALK_KEYACT_SYSTEM:
 		novalk_combo_direct_boot = 1;
@@ -622,10 +639,7 @@ void boot_menu_select(void)
 
 	lockstore_init();
 	lockstore_get_prefs(&prefs);
-	nova_haptic_set_enabled(prefs.haptics);
-	nova_haptic_set_level(prefs.haptic_level);
-	/* stock power-on vibration; skip on warm reboots */
-	{ int bv_lvl = novalk_boot_vib_level_eff(&prefs); int bv_ms = novalk_boot_vib_ms_eff(&prefs); if (prefs.boot_vib != NOVALK_BOOT_VIB_OFF && prefs.haptics && bv_lvl > 0 && !rtc_2sec_boot_check() && mtk_wdt_boot_check() == WDT_NOT_WDT_REBOOT) { nova_haptic_pulse_ex(bv_ms, bv_lvl); mdelay(bv_ms); nova_haptic_service(); } }
+	novalk_boot_vib(&prefs);
 
 	/* Touch upload is slow; when the lock gate would early-return
 	 * anyway (!enabled && !read_failed: its exact conditions in
@@ -799,7 +813,6 @@ void boot_menu_select(void)
 					handled = 1;
 					if (i == 3) {
 						if (power_armed) {
-							nova_haptic_confirm();
 							menu_power_off();
 						} else {
 							nova_haptic_tick();

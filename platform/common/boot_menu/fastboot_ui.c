@@ -929,7 +929,6 @@ static void fb_btn_shine_clean(void)
 	}
 	r = &g_btn_r[g_btn_shine_sel];
 	gfx_restore_rect(r->x, r->y, r->w, r->h, g_btn_shine_bg);
-	gfx_present();
 	g_btn_shine_dirty = 0;
 }
 
@@ -945,7 +944,6 @@ static void fb_btn_shine_tick(int sel)
 		 * repaint pressed once and re-snapshot. */
 		fb_paint_button(sel, 1);
 		fb_btn_shine_snapshot(sel);
-		gfx_present();
 		if (!g_btn_shine_valid)
 			return;
 	}
@@ -1011,7 +1009,6 @@ static void fb_btn_shine_tick(int sel)
 						    0xFFFFFF, (u8)a);
 		}
 	}
-	gfx_present();
 	g_btn_shine_dirty = 1;
 }
 #endif
@@ -1456,11 +1453,28 @@ static void fb_action(int idx)
 
 	fb_coins_flush();
 
-	nova_haptic_confirm();
-	udc_stop();
-	for (i = 0; i < 10; i++) {
-		nova_haptic_service();
-		mdelay(10);
+	if (idx == FB_BTN_POWEROFF) {
+		struct novalk_prefs p;
+		int bv_ms, bv_lvl;
+		ulong t0;
+
+		lockstore_get_prefs(&p);
+		bv_ms = novalk_boot_vib_ms_eff(&p);
+		bv_lvl = novalk_boot_vib_level_eff(&p);
+		t0 = get_timer(0);
+		nova_haptic_pulse_ex(bv_ms, bv_lvl);
+		udc_stop();
+		while (get_timer(t0) < (ulong)bv_ms) {
+			nova_haptic_service();
+			mdelay(10);
+		}
+	} else {
+		nova_haptic_confirm();
+		udc_stop();
+		for (i = 0; i < 10; i++) {
+			nova_haptic_service();
+			mdelay(10);
+		}
 	}
 	nova_haptic_stop();
 	mdelay(300);
@@ -1513,7 +1527,6 @@ static int fb_touch_thread(void *arg)
 	mtk_keypad_init();
 	fb_paint_button(sel, 1);
 	fb_btn_shine_snapshot(sel);
-	gfx_present();
 
 	for (;;) {
 		unsigned kmask = mtk_keys_snapshot();
@@ -1545,12 +1558,10 @@ static int fb_touch_thread(void *arg)
 			if (trans_active) {
 				fb_paint_button_amt(trans_from, 0);
 				fb_paint_button_amt(trans_to, 255);
-				gfx_present();
 				fb_btn_shine_snapshot(trans_to);
 				trans_active = 0;
 			}
 			fb_paint_button(sel, 1);
-			gfx_present();
 			if (g_btn_shine_dirty)
 				fb_btn_shine_clean();
 			fb_action(sel);
@@ -1561,7 +1572,6 @@ static int fb_touch_thread(void *arg)
 			if (trans_active) {
 				fb_paint_button_amt(trans_from, 0);
 				fb_paint_button_amt(trans_to, 255);
-				gfx_present();
 				fb_btn_shine_snapshot(trans_to);
 				trans_active = 0;
 			}
@@ -1590,7 +1600,6 @@ static int fb_touch_thread(void *arg)
 			if (elapsed >= 180) {
 				fb_paint_button_amt(trans_from, 0);
 				fb_paint_button_amt(trans_to, 255);
-				gfx_present();
 				fb_btn_shine_snapshot(trans_to);
 				trans_active = 0;
 			} else {
@@ -1598,7 +1607,6 @@ static int fb_touch_thread(void *arg)
 
 				fb_paint_button_amt(trans_from, 255 - amt);
 				fb_paint_button_amt(trans_to, amt);
-				gfx_present();
 			}
 		}
 		if (tpd_read(&tx, &ty) == 1) {
@@ -1613,7 +1621,6 @@ static int fb_touch_thread(void *arg)
 						continue;
 					trans_active = 0;
 					fb_paint_button(i, 1);
-					gfx_present();
 					fb_action(i);
 					break;
 				}
@@ -1907,7 +1914,6 @@ void novalk_fastboot_ui_usb(int online)
 
 	g_ui_usb = online;
 	fb_paint_usb(online);
-	gfx_present_full();
 }
 
 void novalk_fastboot_ui_cmd(const char *cmd)
@@ -1949,7 +1955,6 @@ void novalk_fastboot_ui_cmd(const char *cmd)
 		return;
 
 	fb_paint_console();
-	gfx_present_full();
 }
 
 int novalk_fastboot_ui_active(void)
@@ -1975,13 +1980,17 @@ void novalk_fastboot_ui_tick(void)
 	if (!g_ui_shown)
 		return;
 	fb_title_shine_tick();
-	if (g_busy)
+	if (g_busy) {
+		gfx_present();
 		return;
+	}
 	fb_scene_tick(now);
 	gfx_glow_tick();
 	if (g_clock_last_check &&
-	    (unsigned long)(now - g_clock_last_check) < 400u)
+	    (unsigned long)(now - g_clock_last_check) < 400u) {
+		gfx_present();
 		return;
+	}
 	g_clock_last_check = now ? now : 1;
 
 	if (nova_time_local(&tm)) {
@@ -1997,8 +2006,10 @@ void novalk_fastboot_ui_tick(void)
 	prefs_id = ((int)prefs.tz_offset_min << 1) | (prefs.clock_12h ? 1 : 0);
 
 	if (g_clock_text_ok && prefs_id == g_clock_prefs_id &&
-	    strcmp(clk, g_clock_text) == 0)
+	    strcmp(clk, g_clock_text) == 0) {
+		gfx_present();
 		return;
+	}
 
 	snprintf(g_clock_text, sizeof(g_clock_text), "%s", clk);
 	g_clock_prefs_id = prefs_id;
@@ -2007,6 +2018,11 @@ void novalk_fastboot_ui_tick(void)
 	gfx_draw_status_bar(NULL, 0);
 	gfx_present();
 	g_clock_paints++;
+
+	/* Single presenter: the touch thread paints into the shadow only;
+	 * presents happen here on the fastboot handler thread. The early
+	 * returns above flush the same way (empty band early-outs). */
+	gfx_present();
 }
 
 unsigned novalk_fastboot_ui_clock_paints(void)

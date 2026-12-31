@@ -937,14 +937,28 @@ static void power_exec(int idx)
 {
 	int i;
 
-	nova_haptic_confirm();
-	nova_haptic_stop();
-
 	if (idx == 3) {
+		nova_haptic_confirm();
 		Set_Clr_RTC_PDN1_bit13(false);
 		Set_RTC_Recovery_Mode(false);
 		mtk_arch_reset(1);
 		return;
+	}
+
+	{
+		struct novalk_prefs p;
+		int bv_ms, bv_lvl;
+		ulong t0;
+
+		lockstore_get_prefs(&p);
+		bv_ms = novalk_boot_vib_ms_eff(&p);
+		bv_lvl = novalk_boot_vib_level_eff(&p);
+		t0 = get_timer(0);
+		nova_haptic_pulse_ex(bv_ms, bv_lvl);
+		while (get_timer(t0) < (ulong)bv_ms) {
+			nova_haptic_service();
+			mdelay(10);
+		}
 	}
 
 	rtc_bbpu_power_down();
