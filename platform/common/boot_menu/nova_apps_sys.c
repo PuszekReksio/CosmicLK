@@ -1865,7 +1865,11 @@ void nova_app_settings(int touch_ok)
 	nova_haptic_set_level(prefs.haptic_level);
 
 	for (i = 0; i < NOVALK_THEME_COUNT; i++) {
-		int sw_w = 104;
+		int sw_w = (W - 96 - (NOVALK_THEME_COUNT - 1) * 8) /
+			   NOVALK_THEME_COUNT;
+
+		if (sw_w > 104)
+			sw_w = 104;
 		int gap = (W - 96 - NOVALK_THEME_COUNT * sw_w) / (NOVALK_THEME_COUNT - 1);
 		sw[i].x = 48 + i * (sw_w + gap);
 		sw[i].y = 256;

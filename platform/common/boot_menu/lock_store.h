@@ -70,7 +70,7 @@ void lockstore_note_ok(void);
 
 int lockstore_cred_valid(int type, const char *cred);
 
-#define NOVALK_THEME_COUNT	5
+#define NOVALK_THEME_COUNT	7
 
 /* Display time settings (applied on top of the UTC hardware RTC). */
 #define NOVALK_TZ_MIN_MIN	(-720)	/* UTC-12:00 */
