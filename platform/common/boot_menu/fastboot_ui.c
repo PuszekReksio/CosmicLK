@@ -153,6 +153,7 @@ static u32 g_fb_scene_last_idx;
 
 static u16 g_fb_coins;
 static unsigned g_fb_coins_dirty;
+static int g_fb_star_played;
 
 #define FB_COIN_POP_MS	300u
 #define FB_STAR_STEP_MS	90u
@@ -1027,6 +1028,47 @@ static void fb_coins_flush(void)
 		g_fb_coins_dirty = 0;
 }
 
+/*
+ * Star-powerup rhythm approximation: the vibrator has no pitch, so use
+ * ascending voltage contour + rapid pulses. Blocking ~1s at an idle-only
+ * milestone; tick-driven scheduler only if host timeouts ever observed.
+ */
+static void fb_star_powerup_vibrate(void)
+{
+	struct novalk_prefs p;
+	int ceil_lvl, i, on, gap, lvl;
+	ulong t0;
+
+	if (!nova_haptic_get_enabled())
+		return;
+	lockstore_get_prefs(&p);
+	ceil_lvl = p.haptic_level;
+	if (ceil_lvl < 15)
+		ceil_lvl = 15;
+	else if (ceil_lvl > 100)
+		ceil_lvl = 100;
+	for (i = 0; i < 10; i++) {
+		on = (i == 9) ? 45 : 40;
+		gap = (i == 9) ? 50 : 30;
+		lvl = 15 + (ceil_lvl - 15) * i / 9;
+		t0 = get_timer(0);
+		nova_haptic_pulse_ex(on, lvl);
+		while (get_timer(t0) < (ulong)on) {
+			nova_haptic_service();
+			mdelay(10);
+		}
+		nova_haptic_service();	/* expire pulse: gap must be silent */
+		mdelay(gap);
+	}
+	t0 = get_timer(0);
+	nova_haptic_pulse_ex(240, ceil_lvl);
+	while (get_timer(t0) < (ulong)240) {
+		nova_haptic_service();
+		mdelay(10);
+	}
+	nova_haptic_stop();
+}
+
 static const u32 fb_rainbow_pal[6] = { 0xFF0000, 0xFFFF00, 0x00FF00,
 				    0x00FFFF, 0x0000FF, 0xFF00FF };
 
@@ -1319,6 +1361,29 @@ static void fb_scene_tick(ulong now)
 	u32 prev_idx;
 	unsigned cyc;
 
+	/* Lazy scene-bg retry: show() malloc may have failed; g_fb_scene_r
+	 * was stored before that attempt, so retry here when layout fits. */
+	if (!g_fb_scene_bg && g_w >= 560 && sr.y + FB_SCENE_H <= g_h &&
+	    sr.w > 0 && sr.h > 0) {
+		struct nova_rect tall = { sr.x, sr.y, sr.w, g_h - sr.y };
+
+		g_fb_scene_bg = (u32 *)malloc((size_t)sr.w * (size_t)sr.h * 4u);
+		if (g_fb_scene_bg) {
+			fb_draw_ground_clip(&sr, &tall);
+			gfx_save_rect(sr.x, sr.y, sr.w, sr.h, g_fb_scene_bg);
+			g_fb_scene_ok = 1;
+			g_fb_scene_phase_ms = 0;
+			g_fb_scene_cycle = 0;
+			g_fb_scene_hit = 0;
+			g_fb_scene_last_idx = gfx_frame_index();
+			g_fb_coin_pop_t0 = 0;
+			g_fb_coin_pop_shown = 0;
+			g_fb_prev_cat_ok = 0;
+			g_fb_prev_coins = -1;
+			g_fb_prev_phase = -2;
+		}
+	}
+
 	if (!g_fb_scene_ok || !g_fb_scene_bg)
 		return;
 
@@ -1356,7 +1421,9 @@ static void fb_scene_tick(ulong now)
 		g_fb_prev_phase = -2;
 	}
 
-	if (g_busy || g_xfer_state != FB_XFER_IDLE) {
+	/* Block only during an ACTIVE transfer: cat resumes right after
+	 * transfer ends; DONE/FAILED no longer freeze the scene. */
+	if (g_busy || g_xfer_state == FB_XFER_ACTIVE) {
 		/* Register idx without advancing phase: no catch-up after busy. */
 		g_fb_scene_last_idx = gfx_frame_index();
 		return;
@@ -1825,6 +1892,7 @@ void novalk_fastboot_ui_show(void)
 		g_fb_coin_pop_shown = 0;
 		g_fb_scene_on = novalk_cat_anim_enabled(&prefs);
 		{ u16 prev = g_fb_coins; g_fb_coins = prefs.coins_total; if (prev >= NOVALK_COINS_UNLIMITED) g_fb_coins = prev; }
+		g_fb_star_played = (g_fb_coins >= NOVALK_COINS_UNLIMITED);
 		g_fb_coins_dirty = 0;
 		g_fb_prev_cat_ok = 0;
 		g_fb_prev_coins = -1;
@@ -1985,6 +2053,10 @@ void novalk_fastboot_ui_tick(void)
 		return;
 	}
 	fb_scene_tick(now);
+	if (!g_fb_star_played && g_fb_coins >= NOVALK_COINS_UNLIMITED) {
+		g_fb_star_played = 1;
+		fb_star_powerup_vibrate();
+	}
 	gfx_glow_tick();
 	if (g_clock_last_check &&
 	    (unsigned long)(now - g_clock_last_check) < 400u) {
