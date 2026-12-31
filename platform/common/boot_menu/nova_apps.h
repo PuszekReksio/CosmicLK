@@ -3,10 +3,10 @@
 
 void nova_app_info(int touch_ok);
 void nova_app_storage(int touch_ok);
-void nova_app_logs(int touch_ok);
 void nova_app_diag(int touch_ok);
 void nova_app_settings(int touch_ok);
 #if NOVALK_DEBUG
+void nova_app_logs(int touch_ok);
 void nova_app_wifi(int touch_ok);
 #endif
 

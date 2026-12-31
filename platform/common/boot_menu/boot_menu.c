@@ -551,6 +551,15 @@ int novalk_combo_apply(void)
 		else if (combo == KEYC_VOL_BOTH)
 			combo = KEYC_PWR_VOL_BOTH;
 	}
+	/* Dangerous Power-alone remap: cold boot always involved a Power
+	 * press, but it may have been released during preloader. Synthesize
+	 * KEYC_POWER only from BR_POWER_KEY -- deliberately NOT from
+	 * upmu_is_chr_det(): a plain charger insert (KEYC_NONE + BR_USB)
+	 * must still reach KPOC charging boot. VOL-only promotion above
+	 * already ran, so a held Vol still wins via its PWR_VOL_* prefs. */
+	if (prefs.key_pwr_dangerous && combo == KEYC_NONE &&
+	    g_boot_arg != NULL && g_boot_arg->boot_reason == BR_POWER_KEY)
+		combo = KEYC_POWER;
 	switch (combo) {
 	case KEYC_PWR_VOL_UP:
 		act = prefs.key_pwr_volup;
@@ -560,6 +569,11 @@ int novalk_combo_apply(void)
 		break;
 	case KEYC_PWR_VOL_BOTH:
 		act = prefs.key_pwr_both;
+		break;
+	case KEYC_POWER:
+		if (!prefs.key_pwr_dangerous)
+			return -1;	/* toggle off: today's fallthrough, untouched */
+		act = prefs.key_pwr;
 		break;
 	default:
 		/* NONE/POWER/vol-only: fall through to existing flow */

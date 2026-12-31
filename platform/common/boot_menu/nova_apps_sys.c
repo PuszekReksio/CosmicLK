@@ -641,6 +641,7 @@ void nova_app_storage(int touch_ok)
 	}
 }
 
+#if NOVALK_DEBUG
 #define LOG_MAX_LINES	180
 #define LOG_LINE_LEN	76
 
@@ -898,6 +899,7 @@ void nova_app_logs(int touch_ok)
 		}
 	}
 }
+#endif /* NOVALK_DEBUG */
 
 static void diag_display_test(int touch_ok)
 {
@@ -1690,38 +1692,41 @@ static const char *const keyact_lbl[] = {
 	"NONE", "SYSTEM", "RECOVERY", "FASTBOOT", "MENU"
 };
 
-/* Power alone is fixed (opens/confirms in the boot menu); only the
- * Power+Vol combos held at power-on can be remapped. */
+/* Power alone is fixed (opens/confirms in the boot menu) unless the
+ * POWER CONFIG danger toggle is armed, which makes the row below it
+ * live; the Power+Vol combos held at power-on can always be remapped. */
 static void nova_keys_page(struct novalk_prefs *prefs, int touch_ok)
 {
 	struct nova_input in;
-	struct nova_rect back_btn, rows[4];
-	u8 *field[3];
+	struct nova_rect back_btn, rows[5];
+	u8 *field[4];
 	int W = gfx_width();
 	int first = 1, i;
 	int x = 0, y = 0, touching;
 	int save_failed = 0;
 
-	static const char *const titles[4] = {
-		"POWER", "POWER + VOL+", "POWER + VOL-",
+	static const char *const titles[5] = {
+		"POWER CONFIG", "POWER", "POWER + VOL+", "POWER + VOL-",
 		"POWER + VOL+ + VOL-"
 	};
-	static const char *const subs[4] = {
-		"Fixed - opens menu",
+	static const char *const subs[5] = {
+		"",
+		"",
 		"Held at power-on",
 		"Held at power-on",
 		"Both vols at power-on"
 	};
 
-	field[0] = &prefs->key_pwr_volup;
-	field[1] = &prefs->key_pwr_voldn;
-	field[2] = &prefs->key_pwr_both;
+	field[0] = &prefs->key_pwr;
+	field[1] = &prefs->key_pwr_volup;
+	field[2] = &prefs->key_pwr_voldn;
+	field[3] = &prefs->key_pwr_both;
 
-	for (i = 0; i < 4; i++) {
+	for (i = 0; i < 5; i++) {
 		rows[i].x = 24;
-		rows[i].y = 210 + i * 128;
+		rows[i].y = 186 + i * 108;
 		rows[i].w = W - 48;
-		rows[i].h = 108;
+		rows[i].h = 92;
 	}
 
 	nova_input_init(&in, touch_ok);
@@ -1733,26 +1738,46 @@ static void nova_keys_page(struct novalk_prefs *prefs, int touch_ok)
 		gfx_draw_text_center(W / 2, 156, 2, t->text_dim,
 				     "Action when keys are held at power-on");
 
-		for (i = 0; i < 4; i++) {
-			int fixed = (i == 0);
+		for (i = 0; i < 5; i++) {
+			int dangerous = prefs->key_pwr_dangerous ? 1 : 0;
 			const char *lbl = "FIXED";
+			const char *sub = subs[i];
+			u32 title_col = 0xFFFFFF;
+			u32 pill_bg = t->accent;
+			u32 pill_fg = t->bg_top;
 
-			if (!fixed) {
+			if (i == 0) {
+				title_col = dangerous ? t->danger : 0xFFFFFF;
+				sub = dangerous ?
+					"ARMED - POWER row is live" :
+					"Enables POWER remap below";
+				lbl = dangerous ? "ON" : "OFF";
+				pill_bg = dangerous ? t->danger : t->surface;
+				pill_fg = dangerous ? 0xFFFFFF : t->text_dim;
+			} else if (i == 1 && !dangerous) {
+				title_col = t->text_dim;
+				sub = "Fixed - opens menu";
+				pill_bg = t->surface;
+				pill_fg = t->text_dim;
+			} else {
 				int v = *field[i - 1];
 
 				if (v >= NOVALK_KEYACT_COUNT)
 					v = NOVALK_KEYACT_NONE;
 				lbl = keyact_lbl[v];
+				if (i == 1)
+					sub = (v == NOVALK_KEYACT_SYSTEM) ?
+						"Power-on skips menu (lock stays)" :
+						"At power-on - DANGEROUS";
 			}
 			gfx_draw_glass_panel(&rows[i], 24, 180, 0);
-			gfx_draw_text(rows[i].x + 26, rows[i].y + 22, 2,
-				      fixed ? t->text_dim : 0xFFFFFF, titles[i]);
-			gfx_draw_text(rows[i].x + 26, rows[i].y + 58, 2,
-				      t->text_dim, subs[i]);
-			gfx_draw_pill(rows[i].x + rows[i].w - 176, rows[i].y + 28,
+			gfx_draw_text(rows[i].x + 26, rows[i].y + 16, 2,
+				      title_col, titles[i]);
+			gfx_draw_text(rows[i].x + 26, rows[i].y + 50, 2,
+				      t->text_dim, sub);
+			gfx_draw_pill(rows[i].x + rows[i].w - 176, rows[i].y + 20,
 				      150, 52,
-				      fixed ? t->surface : t->accent,
-				      fixed ? t->text_dim : t->bg_top, lbl, 2);
+				      pill_bg, pill_fg, lbl, 2);
 		}
 
 		gfx_draw_text_center(W / 2, 740, 2, t->text_dim,
@@ -1782,9 +1807,28 @@ static void nova_keys_page(struct novalk_prefs *prefs, int touch_ok)
 				int tapped = -1;
 
 				if (nova_inside(&rows[0], x, y)) {
+					int on = prefs->key_pwr_dangerous ? 0 : 1;
+
+					prefs->key_pwr_dangerous = on ? 1 : 0;
+					if (!on)
+						prefs->key_pwr = NOVALK_KEYACT_NONE;
+					if (lockstore_save_prefs(prefs) == 0) {
+						save_failed = 0;
+						if (on)
+							nova_haptic_error();
+						else
+							nova_haptic_tick();
+					} else {
+						save_failed = 1;
+						nova_haptic_error();
+					}
+					break;
+				}
+				if (nova_inside(&rows[1], x, y) &&
+				    !prefs->key_pwr_dangerous) {
 					nova_haptic_error();
 				} else {
-					for (i = 1; i < 4; i++) {
+					for (i = 1; i < 5; i++) {
 						if (nova_inside(&rows[i], x, y)) {
 							tapped = i;
 							break;

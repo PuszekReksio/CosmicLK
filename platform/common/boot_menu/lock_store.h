@@ -123,6 +123,8 @@ struct novalk_prefs {
 	u8  key_pwr_volup;
 	u8  key_pwr_voldn;
 	u8  key_pwr_both;
+	u8  key_pwr;
+	u8  key_pwr_dangerous;
 };
 
 #define NOVALK_BOOT_VIB_MS_DEF	90
