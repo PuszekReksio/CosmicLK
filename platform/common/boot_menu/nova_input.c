@@ -148,7 +148,10 @@ void nova_haptic_pulse_ex(int ms, int level_pct)
 
 void nova_haptic_tick(void)
 {
-	nova_haptic_pulse(16);
+	/* 28ms like confirm: at 16ms the pulse was only felt before
+	 * because slow repaints after the tick kept the motor on past
+	 * nominal; serviced loops now stop it right at expiry. */
+	nova_haptic_pulse(28);
 }
 
 void nova_haptic_confirm(void)
