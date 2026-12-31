@@ -1851,9 +1851,9 @@ void nova_app_settings(int touch_ok)
 	struct nova_rect back_btn, sw[NOVALK_THEME_COUNT];
 	struct nova_rect slider_r, row_hap, row_tmo, row_diag, row_ab;
 	struct nova_rect row_fmt, row_tz, sb_card, slider_sb;
-	struct nova_rect toggle_hp, slider_hp, btn_sys, btn_glow, btn_keys;
+	struct nova_rect toggle_hp, slider_hp, btn_sys, btn_glow, btn_keys, strip;
 	u32 *snap_bl, *snap_hp, *snap_sb;
-	int W = gfx_width();
+	int W = gfx_width(), H = gfx_height();
 	int first = 1, i;
 	int x = 0, y = 0, touching;
 	int dragging_bl = 0;
@@ -1891,17 +1891,23 @@ void nova_app_settings(int touch_ok)
 	toggle_hp.y = row_hap.y + 8;
 	toggle_hp.w = 90; toggle_hp.h = 48;
 	slider_hp.x = 48; slider_hp.y = 700; slider_hp.w = W - 96; slider_hp.h = 64;
-	btn_sys.x = W - 192;
-	btn_sys.y = gfx_status_bar_h() + 14;
-	btn_sys.w = 82;
+	int bw = (W - 48 - 24) / 3;
+
+	strip.x = 12;
+	strip.y = H - 80;
+	strip.w = W - 24;
+	strip.h = 72;
+	btn_sys.x = 24;
+	btn_sys.y = H - 72;
+	btn_sys.w = bw;
 	btn_sys.h = 56;
-	btn_glow.x = W - 106;
-	btn_glow.y = gfx_status_bar_h() + 14;
-	btn_glow.w = 82;
+	btn_glow.x = 24 + bw + 12;
+	btn_glow.y = H - 72;
+	btn_glow.w = bw;
 	btn_glow.h = 56;
-	btn_keys.x = W - 278;
-	btn_keys.y = gfx_status_bar_h() + 14;
-	btn_keys.w = 82;
+	btn_keys.x = 24 + 2 * (bw + 12);
+	btn_keys.y = H - 72;
+	btn_keys.w = bw;
 	btn_keys.h = 56;
 
 	snap_bl = (u32 *)malloc((size_t)(W - 48) * 194u * 4u);
@@ -1916,18 +1922,6 @@ void nova_app_settings(int touch_ok)
 		char b[32];
 
 		app_frame_bg("SETTINGS", &back_btn, touch_ok);
-		gfx_draw_glass_panel(&btn_sys, 18, 175, 0);
-		gfx_draw_text_center(btn_sys.x + btn_sys.w / 2,
-				     btn_sys.y + (btn_sys.h - 32) / 2,
-				     2, t->accent, "SYS");
-		gfx_draw_glass_panel(&btn_glow, 18, 175, 0);
-		gfx_draw_text_center(btn_glow.x + btn_glow.w / 2,
-				      btn_glow.y + (btn_glow.h - 32) / 2,
-				      2, t->accent, "GLOW");
-		gfx_draw_glass_panel(&btn_keys, 18, 175, 0);
-		gfx_draw_text_center(btn_keys.x + btn_keys.w / 2,
-				     btn_keys.y + (btn_keys.h - 32) / 2,
-				     2, t->accent, "KEYS");
 
 		gfx_draw_glass_panel(&theme_card, 26, 180, 0);
 		gfx_draw_text(theme_card.x + 24, theme_card.y + 20, 2, t->accent,
@@ -2016,10 +2010,20 @@ void nova_app_settings(int touch_ok)
 			gfx_save_rect(sb_card.x, sb_card.y, sb_card.w, sb_card.h, snap_sb);
 		settings_draw_sb(&sb_card, &slider_sb, (int)prefs.status_bar_offset);
 
-		gfx_draw_text_center(W / 2, 1524, 2, t->text_dim,
-				     lockstore_writable() ?
-				     "Settings persist across reboots" :
-				     "Session mode (flash read-only)");
+		/* Bottom nav bar; footer removed (band reused). */
+		gfx_draw_glass_panel(&strip, 22, 175, 0);
+		gfx_draw_glass_panel(&btn_sys, 18, 175, 0);
+		gfx_draw_text_center(btn_sys.x + btn_sys.w / 2,
+				     btn_sys.y + (btn_sys.h - 32) / 2,
+				     2, t->accent, "SYS");
+		gfx_draw_glass_panel(&btn_glow, 18, 175, 0);
+		gfx_draw_text_center(btn_glow.x + btn_glow.w / 2,
+				      btn_glow.y + (btn_glow.h - 32) / 2,
+				      2, t->accent, "GLOW");
+		gfx_draw_glass_panel(&btn_keys, 18, 175, 0);
+		gfx_draw_text_center(btn_keys.x + btn_keys.w / 2,
+				     btn_keys.y + (btn_keys.h - 32) / 2,
+				     2, t->accent, "KEYS");
 
 		if (first) {
 			first = 0;

@@ -424,17 +424,24 @@ static void fb_info_collect(void)
 		    lockstore_enabled() ? t->ok : t->text_dim);
 }
 
-static void fb_card_solid(const struct nova_rect *r, int rad, int highlighted)
+static void fb_card_solid_amt(const struct nova_rect *r, int rad, int amt)
 {
 	const struct nova_theme *t = gfx_theme();
-	u32 top = highlighted ? t->surface_sel : t->surface_hi;
-	u32 bot = highlighted ? t->surface : t->bg_bot;
+	u32 stroke;
 
-	gfx_fill_rrect_vgrad(r->x, r->y, r->w, r->h, rad, top, bot);
+	gfx_fill_rrect_vgrad(r->x, r->y, r->w, r->h, rad,
+			     gfx_lerp_color(t->surface_hi, t->surface_sel, amt, 255),
+			     gfx_lerp_color(t->bg_bot, t->surface, amt, 255));
 	gfx_fill_rrect_alpha(r->x + 2, r->y + 2, r->w - 4, r->h / 3,
 			     rad > 2 ? rad - 2 : 0, 0xFFFFFF, 14);
+	stroke = gfx_lerp_color(0x5B7399, t->accent, amt, 255);
 	gfx_stroke_rrect(r->x, r->y, r->w, r->h, rad,
-			 highlighted ? 2 : 1, highlighted ? t->accent : 0x5B7399);
+			 amt > 128 ? 2 : 1, stroke);
+}
+
+static void fb_card_solid(const struct nova_rect *r, int rad, int highlighted)
+{
+	fb_card_solid_amt(r, rad, highlighted ? 255 : 0);
 }
 
 static void fb_paint_usb(int online)
@@ -766,7 +773,7 @@ static void fb_paint_console(void)
 	}
 }
 
-static void fb_paint_button(int idx, int pressed)
+static void fb_paint_button_amt(int idx, int amt)
 {
 	static const char *const lbl[FB_BTN_COUNT] = { "MENU", "RECOVERY", "POWER OFF" };
 	static const int ico[FB_BTN_COUNT] = { ICON_BACK, ICON_RECOVERY, ICON_POWER };
@@ -774,10 +781,15 @@ static void fb_paint_button(int idx, int pressed)
 	static const u32 bot[FB_BTN_COUNT] = { 0x059669, 0xEA580C, 0xB91C1C };
 	const struct nova_rect *r = &g_btn_r[idx];
 
-	fb_card_solid(r, 24, pressed);
+	fb_card_solid_amt(r, 24, amt);
 	gfx_draw_app_icon(r->x + (r->w - 64) / 2, r->y + 16, 64,
-			  ico[idx], top[idx], bot[idx], pressed);
+			  ico[idx], top[idx], bot[idx], amt > 128);
 	gfx_draw_text_center(r->x + r->w / 2, r->y + 92, 2, 0xFFFFFF, lbl[idx]);
+}
+
+static void fb_paint_button(int idx, int pressed)
+{
+	fb_paint_button_amt(idx, pressed ? 255 : 0);
 }
 
 /* ---- shine: selected button (upward) + hero title (diagonal) ---- */
@@ -1446,7 +1458,10 @@ static void fb_action(int idx)
 
 	nova_haptic_confirm();
 	udc_stop();
-	mdelay(100);
+	for (i = 0; i < 10; i++) {
+		nova_haptic_service();
+		mdelay(10);
+	}
 	nova_haptic_stop();
 	mdelay(300);
 
@@ -1483,6 +1498,12 @@ static int fb_touch_thread(void *arg)
 	int sel = FB_BTN_MENU;
 	unsigned prev_kmask = 0;
 	int kmask_seeded = 0;
+	/* VOL selection crossfade: 180ms, shine resumes after snapshot. */
+	int trans_from = FB_BTN_MENU;
+	int trans_to = FB_BTN_MENU;
+	int trans_active = 0;
+	ulong trans_start = 0;
+	static u32 trans_last_idx;
 
 	(void)arg;
 
@@ -1520,23 +1541,65 @@ static int fb_touch_thread(void *arg)
 		    (kedge & KEY_BIT_PWR)) {
 			fb_action(FB_BTN_MENU);
 		} else if (kedge & KEY_BIT_PWR) {
+			/* PWR acts on the crossfade target: land it first. */
+			if (trans_active) {
+				fb_paint_button_amt(trans_from, 0);
+				fb_paint_button_amt(trans_to, 255);
+				gfx_present();
+				fb_btn_shine_snapshot(trans_to);
+				trans_active = 0;
+			}
 			fb_paint_button(sel, 1);
 			gfx_present();
 			if (g_btn_shine_dirty)
 				fb_btn_shine_clean();
 			fb_action(sel);
 		} else if (kedge & (KEY_BIT_VOLUP | KEY_BIT_VOLDN)) {
+			int new_sel;
+
+			/* Re-press mid-crossfade: land the old one first. */
+			if (trans_active) {
+				fb_paint_button_amt(trans_from, 0);
+				fb_paint_button_amt(trans_to, 255);
+				gfx_present();
+				fb_btn_shine_snapshot(trans_to);
+				trans_active = 0;
+			}
 			if (g_btn_shine_dirty)
 				fb_btn_shine_clean();
-			fb_paint_button(sel, 0);
-			if (kedge & KEY_BIT_VOLUP)
-				sel = (sel + FB_BTN_COUNT - 1) % FB_BTN_COUNT;
-			else
-				sel = (sel + 1) % FB_BTN_COUNT;
-			fb_paint_button(sel, 1);
-			fb_btn_shine_snapshot(sel);
-			gfx_present();
+			new_sel = (kedge & KEY_BIT_VOLUP) ?
+				  (sel + FB_BTN_COUNT - 1) % FB_BTN_COUNT :
+				  (sel + 1) % FB_BTN_COUNT;
+			/* Invalidate like show(): shine tick stays off during
+			 * the crossfade, snapshot resumes it at the target. */
+			g_btn_shine_valid = 0;
+			g_btn_shine_dirty = 0;
+			g_btn_shine_sel = -1;
+			trans_from = sel;
+			trans_to = new_sel;
+			sel = new_sel;
+			trans_start = get_timer(0);
+			trans_last_idx = gfx_frame_index();
+			trans_active = 1;
 			nova_haptic_tick();
+		}
+		/* 180ms crossfade old -> new; shine resumes after snapshot. */
+		if (trans_active && gfx_frame_due(&trans_last_idx)) {
+			ulong elapsed = get_timer(trans_start);
+
+			if (elapsed >= 180) {
+				fb_paint_button_amt(trans_from, 0);
+				fb_paint_button_amt(trans_to, 255);
+				gfx_present();
+				fb_btn_shine_snapshot(trans_to);
+				trans_active = 0;
+			} else {
+				int amt = (int)(elapsed * 255 / 180);
+
+				fb_paint_button_amt(trans_from, 255 - amt);
+				fb_paint_button_amt(trans_to, amt);
+				gfx_present();
+			}
 		}
 		if (tpd_read(&tx, &ty) == 1) {
 			miss = 0;
@@ -1548,6 +1611,7 @@ static int fb_touch_thread(void *arg)
 				for (i = 0; i < FB_BTN_COUNT; i++) {
 					if (!nova_inside(&g_btn_r[i], sx, sy))
 						continue;
+					trans_active = 0;
 					fb_paint_button(i, 1);
 					gfx_present();
 					fb_action(i);
@@ -1557,7 +1621,8 @@ static int fb_touch_thread(void *arg)
 		} else if (latched && ++miss >= 4) {
 			latched = 0;
 		}
-		fb_btn_shine_tick(sel);
+		if (!trans_active)
+			fb_btn_shine_tick(sel);
 		thread_sleep(16);
 	}
 
@@ -1621,6 +1686,7 @@ void novalk_fastboot_ui_show(void)
 	gfx_set_language(prefs.language);
 	gfx_set_theme(prefs.theme_id);
 	nova_haptic_set_enabled(prefs.haptics);
+	nova_haptic_set_level(prefs.haptic_level);
 	novalk_backlight_set_percent(prefs.brightness);
 
 	if (gfx_init(0) != 0)
