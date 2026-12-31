@@ -1689,7 +1689,10 @@ void novalk_fastboot_ui_show(void)
 	nova_haptic_set_level(prefs.haptic_level);
 	novalk_backlight_set_percent(prefs.brightness);
 
-	if (gfx_init(0) != 0)
+	/* Shadow backbuffer: multi-pass repaints (button transitions/shine)
+	 * compose atomically before present instead of flashing
+	 * intermediate states on the scanout FB. */
+	if (gfx_init(1) != 0)
 		return;
 
 	t = gfx_theme();
@@ -1904,7 +1907,7 @@ void novalk_fastboot_ui_usb(int online)
 
 	g_ui_usb = online;
 	fb_paint_usb(online);
-	gfx_present();
+	gfx_present_full();
 }
 
 void novalk_fastboot_ui_cmd(const char *cmd)
@@ -1946,7 +1949,7 @@ void novalk_fastboot_ui_cmd(const char *cmd)
 		return;
 
 	fb_paint_console();
-	gfx_present();
+	gfx_present_full();
 }
 
 int novalk_fastboot_ui_active(void)

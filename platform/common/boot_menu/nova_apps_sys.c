@@ -1823,6 +1823,33 @@ static void settings_draw_bl(const struct nova_rect *card,
 	gfx_draw_slider(slider->x, slider->y, slider->w, slider->h, pct);
 }
 
+static int hp_snap(int lvl)
+{
+	static const int reps[9] = { 0, 15, 27, 39, 51, 63, 75, 87, 97 };
+	int best = reps[0];
+	int best_dist;
+	int i;
+
+	if (lvl < 0)
+		lvl = 0;
+	if (lvl > 100)
+		lvl = 100;
+	best_dist = lvl - best;
+	if (best_dist < 0)
+		best_dist = -best_dist;
+	for (i = 1; i < 9; i++) {
+		int d = lvl - reps[i];
+
+		if (d < 0)
+			d = -d;
+		if (d < best_dist) {
+			best_dist = d;
+			best = reps[i];
+		}
+	}
+	return best;
+}
+
 static void settings_draw_hp(const struct nova_rect *card,
 			     const struct nova_rect *toggle,
 			     const struct nova_rect *slider, int pct)
@@ -2056,28 +2083,37 @@ void nova_app_settings(int touch_ok)
 				int changed = 0;
 
 				if (nova_inside(&btn_sys, x, y)) {
+					lockstore_save_prefs(&prefs);
 					nova_haptic_tick();
 					nova_system_page(&prefs, touch_ok);
 					lockstore_get_prefs(&prefs);
 					gfx_set_language(prefs.language);
+					nova_haptic_set_enabled(prefs.haptics);
+					nova_haptic_set_level(prefs.haptic_level);
 					nova_input_init(&in, touch_ok);
 					break;
 				}
 
 				if (nova_inside(&btn_glow, x, y)) {
+					lockstore_save_prefs(&prefs);
 					nova_haptic_tick();
 					nova_glow_page(&prefs, touch_ok);
 					lockstore_get_prefs(&prefs);
 					gfx_set_language(prefs.language);
+					nova_haptic_set_enabled(prefs.haptics);
+					nova_haptic_set_level(prefs.haptic_level);
 					nova_input_init(&in, touch_ok);
 					break;
 				}
 
 				if (nova_inside(&btn_keys, x, y)) {
+					lockstore_save_prefs(&prefs);
 					nova_haptic_tick();
 					nova_keys_page(&prefs, touch_ok);
 					lockstore_get_prefs(&prefs);
 					gfx_set_language(prefs.language);
+					nova_haptic_set_enabled(prefs.haptics);
+					nova_haptic_set_level(prefs.haptic_level);
 					nova_input_init(&in, touch_ok);
 					break;
 				}
@@ -2190,6 +2226,7 @@ void nova_app_settings(int touch_ok)
 					int pct = ((x - slider_hp.x) * 100) / slider_hp.w;
 					if (pct < 0) pct = 0;
 					if (pct > 100) pct = 100;
+					pct = hp_snap(pct);
 					if (pct != (int)prefs.haptic_level) {
 						int was_zero = prefs.haptic_level == 0;
 

@@ -89,6 +89,12 @@ static u32 *g_shine_bg;
 static int g_shine_idx = -1, g_shine_dirty, g_shine_alloc;
 static u32 g_shine_last_idx;
 static u32 g_timeout_last_idx;
+static u32 *g_card_bg[BOOT_MENU_ENTRIES];
+static int g_card_bg_valid[BOOT_MENU_ENTRIES];
+static int g_card_bg_alloc;
+static u32 *g_timer_bg;
+static int g_timer_bg_valid, g_timer_bg_alloc;
+#define MENU_TRANS_MS	180u
 #define SHINE_PERIOD_MS	2600u
 #define SHINE_SWEEP_MS	1100u
 #define SHINE_HALF_W	110
@@ -162,7 +168,7 @@ static void menu_power_off(void)
 	mtk_arch_reset(0);
 }
 
-static void menu_draw_card(int idx, int selected)
+static void menu_draw_card_amt(int idx, int amt)
 {
 	const struct nova_theme *t = gfx_theme();
 	const struct nova_rect *r = &g_cards[idx];
@@ -171,20 +177,123 @@ static void menu_draw_card(int idx, int selected)
 	int iy = r->y + (r->h - isz) / 2;
 	int tx = ix + isz + 28;
 	int ty = r->y + 34;
+	u32 fill_col = gfx_lerp_color(0x0B1324, t->surface_sel, amt, 255);
 
-	gfx_draw_glass_panel(r, 28, selected ? 205 : 148, selected);
-	if (selected)
-		gfx_fill_rrect(r->x + 8, r->y + 34, 6, r->h - 68, 3, t->accent);
+	gfx_draw_shadow(r->x, r->y, r->w, r->h, 28, 5 + 2 * amt / 255);
+	gfx_fill_rrect_alpha(r->x, r->y, r->w, r->h, 28, fill_col,
+			     (u8)(148 + 57 * amt / 255));
+	gfx_fill_rrect_alpha(r->x + 2, r->y + 2, r->w - 4, r->h / 3, 26,
+			     0xFFFFFF, 16);
+	gfx_stroke_rrect(r->x, r->y, r->w, r->h, 28, amt > 128 ? 2 : 1,
+			 gfx_lerp_color(0x5B7399, t->accent, amt, 255));
+	if (amt)
+		gfx_fill_rrect_alpha(r->x + 8, r->y + 34, 6, r->h - 68, 3,
+				     t->accent, (u8)amt);
 
 	gfx_draw_app_icon(ix, iy, isz, ui_entry[idx].icon,
 			  ui_entry[idx].c_top, ui_entry[idx].c_bot, 0);
 
 	gfx_draw_text_shadow(tx, ty, 3, 0xFFFFFF, ui_entry[idx].label);
-	gfx_draw_text(tx, ty + 56, 2, selected ? t->accent : t->text_dim,
+	gfx_draw_text(tx, ty + 56, 2,
+		      gfx_lerp_color(t->text_dim, t->accent, amt, 255),
 		      ui_entry[idx].desc);
 
-	if (selected)
-		gfx_draw_icon(ICON_CHEVRON, r->x + r->w - 34, r->y + r->h / 2, 26, t->accent);
+	gfx_draw_icon(ICON_CHEVRON, r->x + r->w - 34, r->y + r->h / 2, 26,
+		      gfx_lerp_color(fill_col, t->accent, amt, 255));
+}
+
+static void menu_draw_card(int idx, int selected)
+{
+	menu_draw_card_amt(idx, selected ? 255 : 0);
+}
+
+static void menu_card_expanded(int idx, struct nova_rect *er)
+{
+	const struct nova_rect *r = &g_cards[idx];
+
+	er->x = r->x - 8;
+	er->y = r->y - 8;
+	er->w = r->w + 16;
+	er->h = r->h + 24;
+}
+
+static void menu_timer_expanded(struct nova_rect *er)
+{
+	er->x = g_cards[0].x - 8;
+	er->y = g_timer_y - 8;
+	er->w = g_cards[0].w + 16;
+	er->h = 96;
+}
+
+static void menu_card_bg_capture(int idx)
+{
+	struct nova_rect er;
+	int need;
+
+	menu_card_expanded(idx, &er);
+	need = er.w * er.h;
+	if (!g_card_bg[idx] || need > g_card_bg_alloc) {
+		if (need > g_card_bg_alloc) {
+			int i;
+
+			for (i = 0; i < BOOT_MENU_ENTRIES; i++) {
+				free(g_card_bg[i]);
+				g_card_bg[i] = NULL;
+				g_card_bg_valid[i] = 0;
+			}
+			g_card_bg_alloc = 0;
+		}
+		if (!g_card_bg[idx]) {
+			g_card_bg[idx] = (u32 *)malloc((size_t)need * 4u);
+			if (!g_card_bg[idx]) {
+				g_card_bg_valid[idx] = 0;
+				return;
+			}
+			g_card_bg_alloc = need;
+		}
+	}
+	gfx_save_rect(er.x, er.y, er.w, er.h, g_card_bg[idx]);
+	g_card_bg_valid[idx] = 1;
+}
+
+static void menu_timer_bg_capture(void)
+{
+	struct nova_rect er;
+	int need;
+
+	menu_timer_expanded(&er);
+	need = er.w * er.h;
+	if (!g_timer_bg || need > g_timer_bg_alloc) {
+		free(g_timer_bg);
+		g_timer_bg = NULL;
+		g_timer_bg_valid = 0;
+		g_timer_bg_alloc = 0;
+		g_timer_bg = (u32 *)malloc((size_t)need * 4u);
+		if (!g_timer_bg)
+			return;
+		g_timer_bg_alloc = need;
+	}
+	gfx_save_rect(er.x, er.y, er.w, er.h, g_timer_bg);
+	g_timer_bg_valid = 1;
+}
+
+static void menu_shine_snapshot(int idx)
+{
+	const struct nova_rect *r;
+
+	if (idx < 0 || idx >= BOOT_MENU_ENTRIES)
+		return;
+	r = &g_cards[idx];
+	if (!g_shine_bg) {
+		g_shine_bg = (u32 *)malloc((size_t)r->w * (size_t)r->h * 4u);
+		if (g_shine_bg)
+			g_shine_alloc = r->w * r->h;
+	}
+	if (g_shine_bg && r->w * r->h <= g_shine_alloc) {
+		gfx_save_rect(r->x, r->y, r->w, r->h, g_shine_bg);
+		g_shine_idx = idx;
+		g_shine_dirty = 0;
+	}
 }
 
 static void menu_draw_dock(int power_armed)
@@ -236,22 +345,14 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 	gfx_fill_hgrad((g_w - 160) / 2, g_brand_y + 194, 160, 4, t->accent, 0x8B5CF6);
 
 	for (i = 0; i < BOOT_MENU_ENTRIES; i++)
+		menu_card_bg_capture(i);
+
+	for (i = 0; i < BOOT_MENU_ENTRIES; i++)
 		menu_draw_card(i, i == select);
 
-	if (select >= 0 && select < BOOT_MENU_ENTRIES) {
-		const struct nova_rect *r = &g_cards[select];
+	menu_shine_snapshot(select);
 
-		if (!g_shine_bg) {
-			g_shine_bg = (u32 *)malloc((size_t)r->w * (size_t)r->h * 4u);
-			if (g_shine_bg)
-				g_shine_alloc = r->w * r->h;
-		}
-		if (g_shine_bg && r->w * r->h <= g_shine_alloc) {
-			gfx_save_rect(r->x, r->y, r->w, r->h, g_shine_bg);
-			g_shine_idx = select;
-			g_shine_dirty = 0;
-		}
-	}
+	menu_timer_bg_capture();
 
 	if (timeout_tot_ms > 0 && timeout_rem_ms > 0) {
 		char tb[48];
@@ -376,6 +477,49 @@ static void menu_shine_tick(int select)
 	g_shine_dirty = 1;
 }
 
+static void menu_trans_paint_pair(int from, int to, int amt_from, int amt_to)
+{
+	struct nova_rect er;
+
+	if (from >= 0 && from < BOOT_MENU_ENTRIES && g_card_bg_valid[from]) {
+		menu_card_expanded(from, &er);
+		gfx_restore_rect(er.x, er.y, er.w, er.h, g_card_bg[from]);
+	}
+	menu_draw_card_amt(from, amt_from);
+	if (to >= 0 && to < BOOT_MENU_ENTRIES && g_card_bg_valid[to]) {
+		menu_card_expanded(to, &er);
+		gfx_restore_rect(er.x, er.y, er.w, er.h, g_card_bg[to]);
+	}
+	menu_draw_card_amt(to, amt_to);
+}
+
+static void menu_trans_land(int from, int to, int snapshot)
+{
+	menu_trans_paint_pair(from, to, 0, 255);
+	gfx_present();
+	if (snapshot)
+		menu_shine_snapshot(to);
+}
+
+static void menu_trans_begin(int from, int to, int erase_timer,
+			     int *trans_active, int *trans_from, int *trans_to,
+			     ulong *trans_start, u32 *trans_last_idx)
+{
+	if (*trans_active)
+		menu_trans_land(*trans_from, *trans_to, 0);
+	if (erase_timer && g_timer_bg_valid) {
+		struct nova_rect er;
+
+		menu_timer_expanded(&er);
+		gfx_restore_rect(er.x, er.y, er.w, er.h, g_timer_bg);
+	}
+	*trans_from = from;
+	*trans_to = to;
+	*trans_start = get_timer(0);
+	*trans_last_idx = gfx_frame_index();
+	*trans_active = 1;
+}
+
 int novalk_combo_direct_boot;
 
 int novalk_combo_apply(void)
@@ -452,6 +596,10 @@ void boot_menu_select(void)
 	ulong timeout_start = 0;
 	ulong last_tick = 0;
 	int last_sec = -1;
+	int trans_active = 0;
+	int trans_from = -1, trans_to = -1;
+	ulong trans_start = 0;
+	u32 trans_last_idx = 0;
 	int x = 0, y = 0, touching;
 	int defer_touch = 0;
 	int i;
@@ -461,6 +609,7 @@ void boot_menu_select(void)
 	lockstore_init();
 	lockstore_get_prefs(&prefs);
 	nova_haptic_set_enabled(prefs.haptics);
+	nova_haptic_set_level(prefs.haptic_level);
 	/* stock power-on vibration; skip on warm reboots */
 	{ int bv_lvl = novalk_boot_vib_level_eff(&prefs); int bv_ms = novalk_boot_vib_ms_eff(&prefs); if (prefs.boot_vib != NOVALK_BOOT_VIB_OFF && prefs.haptics && bv_lvl > 0 && !rtc_2sec_boot_check() && mtk_wdt_boot_check() == WDT_NOT_WDT_REBOOT) { nova_haptic_pulse_ex(bv_ms, bv_lvl); mdelay(bv_ms); nova_haptic_service(); } }
 
@@ -498,6 +647,7 @@ void boot_menu_select(void)
 
 	if (gfx_init(1) != 0)
 		return;
+	trans_last_idx = gfx_frame_index();
 
 	if (!defer_touch)
 		novalk_lock_gate(g_touch_ok);
@@ -506,6 +656,7 @@ void boot_menu_select(void)
 	gfx_set_language(prefs.language);
 	gfx_set_theme(prefs.theme_id);
 	nova_haptic_set_enabled(prefs.haptics);
+	nova_haptic_set_level(prefs.haptic_level);
 	novalk_backlight_set_percent(prefs.brightness);
 	select = (prefs.auto_boot_dest == NOVALK_AUTOBOOT_FASTBOOT) ? 0 :
 		 BOOT_MENU_DEFAULT_ENTRY;
@@ -588,6 +739,8 @@ void boot_menu_select(void)
 	while (1) {
 		int ev = nova_input_poll(&in, &x, &y, &touching);
 		int redraw = 0;
+		int prev_select = select;
+		int was_timeout_active = timeout_active;
 
 		if (ev & (NEV_TAP | NEV_PRESS | NEV_VOLUP | NEV_VOLDN | NEV_PWR)) {
 			if (timeout_active) {
@@ -605,6 +758,14 @@ void boot_menu_select(void)
 			select = (select + 1) % BOOT_MENU_ENTRIES;
 			nova_haptic_tick();
 			redraw = 1;
+		}
+		if (prev_select != select &&
+		    g_card_bg_valid[prev_select] && g_card_bg_valid[select]) {
+			menu_trans_begin(prev_select, select,
+					 was_timeout_active && !timeout_active,
+					 &trans_active, &trans_from, &trans_to,
+					 &trans_start, &trans_last_idx);
+			redraw = 0;
 		}
 		if (ev & NEV_PWR) {
 			nova_haptic_confirm();
@@ -653,10 +814,12 @@ void boot_menu_select(void)
 					gfx_set_language(prefs.language);
 					gfx_set_theme(prefs.theme_id);
 					nova_haptic_set_enabled(prefs.haptics);
+					nova_haptic_set_level(prefs.haptic_level);
 					novalk_backlight_set_percent(prefs.brightness);
 					menu_layout();
 					nova_input_wait_release(g_touch_ok, 800);
 					nova_input_init(&in, g_touch_ok);
+					trans_active = 0;
 					menu_draw_all(select, 0, 0, 0, prefs.touch_diag, prefs.auto_boot_dest);
 					gfx_transition_slide(-1);
 					last_tick = get_timer(0);
@@ -672,14 +835,31 @@ void boot_menu_select(void)
 
 					if (i == select) {
 						nova_haptic_confirm();
+						if (trans_active) {
+							menu_trans_land(trans_from, trans_to, 0);
+							trans_active = 0;
+						}
 						gfx_draw_glass_panel(&g_cards[i], 28, 240, 1);
 						gfx_present();
 						mdelay(60);
 						goto confirm_boot;
 					}
-					select = i;
-					nova_haptic_tick();
-					redraw = 1;
+					{
+						int from_tap = select;
+
+						select = i;
+						nova_haptic_tick();
+						if (g_card_bg_valid[from_tap] &&
+						    g_card_bg_valid[select]) {
+							menu_trans_begin(from_tap, select,
+								 was_timeout_active && !timeout_active,
+								 &trans_active, &trans_from, &trans_to,
+								 &trans_start, &trans_last_idx);
+							redraw = 0;
+						} else {
+							redraw = 1;
+						}
+					}
 					break;
 				}
 			}
@@ -706,6 +886,7 @@ void boot_menu_select(void)
 				last_tick = get_timer(0);
 				if (sec != last_sec) {
 					last_sec = sec;
+					trans_active = 0;
 					menu_draw_all(select, power_armed, rem,
 						      timeout_tot_ms, prefs.touch_diag,
 						      prefs.auto_boot_dest);
@@ -739,13 +920,30 @@ void boot_menu_select(void)
 			gfx_present();
 		}
 
+		if (trans_active && gfx_frame_due(&trans_last_idx)) {
+			ulong el = get_timer(trans_start);
+
+			if (el >= MENU_TRANS_MS) {
+				menu_trans_land(trans_from, trans_to, 1);
+				trans_active = 0;
+			} else {
+				int amt = (int)el * 255 / (int)MENU_TRANS_MS;
+
+				menu_trans_paint_pair(trans_from, trans_to,
+						      255 - amt, amt);
+				gfx_present();
+			}
+		}
+
 		if (redraw) {
+			trans_active = 0;
 			menu_draw_all(select, power_armed, 0, 0, prefs.touch_diag, prefs.auto_boot_dest);
 			gfx_present();
 		}
 
 		gfx_glow_tick();
-		menu_shine_tick(select);
+		if (!trans_active)
+			menu_shine_tick(select);
 		mdelay(8);
 	}
 
