@@ -470,6 +470,8 @@ static void fastboot_command_loop(void)
 
 again:
 	while (fastboot_state != STATE_ERROR) {
+		if (g_fastboot_exit_request)
+			break;
 		memset(buffer, 0, sizeof(buffer));
 		r = usb_read(buffer, MAX_RSP_SIZE);
 		if (r < 0) break; //no input command
@@ -524,14 +526,17 @@ static int fastboot_handler(void *arg)
 	for (;;) {
 		status_t ret;
 
-		do {
-			ret = event_wait_timeout(&usb_online, 11);
-			if (ret == ERR_TIMED_OUT)
-				novalk_fastboot_ui_tick();
-		} while (ret == ERR_TIMED_OUT);
+		if (g_fastboot_exit_request) {
+			g_fastboot_handler_done = 1;
+			return 0;
+		}
+		ret = event_wait_timeout(&usb_online, 11);
+		if (ret == ERR_TIMED_OUT) {
+			novalk_fastboot_ui_tick();
+			continue;
+		}
 		fastboot_command_loop();
 	}
-	return 0;
 }
 
 static void fastboot_notify(struct udc_gadget *gadget, unsigned event)

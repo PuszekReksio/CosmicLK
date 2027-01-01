@@ -153,6 +153,14 @@ static u32 g_fb_scene_last_idx;
 
 static u16 g_fb_coins;
 static unsigned g_fb_coins_dirty;
+
+/* Soft fastboot exit (no reset): requester sets mode/flags, the handler
+ * thread notices within one tick, signals done, and mt_boot_init takes
+ * over on the main thread (menu / system / recovery). */
+volatile int g_fastboot_exit_request;
+volatile int g_fastboot_exit_to_menu;
+volatile int g_fastboot_handler_done;
+static volatile int g_fb_ui_active;
 static int g_fb_star_played;
 
 #define FB_COIN_POP_MS	300u
@@ -1028,6 +1036,18 @@ static void fb_coins_flush(void)
 		g_fb_coins_dirty = 0;
 }
 
+void novalk_fastboot_soft_exit(int boot_mode)
+{
+	if (boot_mode == NOVALK_FB_EXIT_MENU) {
+		g_fastboot_exit_to_menu = 1;
+	} else {
+		g_boot_mode = (BOOTMODE)boot_mode;
+		g_fastboot_exit_to_menu = 0;
+	}
+	g_fb_ui_active = 0;
+	g_fastboot_exit_request = 1;
+}
+
 /*
  * Star-powerup rhythm approximation: the vibrator has no pitch, so use
  * ascending voltage contour + rapid pulses. Blocking ~1s at an idle-only
@@ -1520,6 +1540,27 @@ static void fb_action(int idx)
 
 	fb_coins_flush();
 
+	/* MENU/RECOVERY exit fastboot softly (no reset, no udc_stop here):
+	 * the handler thread notices the request, exits, and mt_boot_init
+	 * continues on the main thread (menu loop / boot_linux). */
+	if (idx == FB_BTN_MENU || idx == FB_BTN_RECOVERY) {
+		nova_haptic_confirm();
+		for (i = 0; i < 10; i++) {
+			nova_haptic_service();
+			mdelay(10);
+		}
+		nova_haptic_stop();
+		Set_Clr_RTC_PDN1_bit13(false);
+		Set_RTC_Recovery_Mode(false);
+		if (idx == FB_BTN_MENU) {
+			set_env("cosmic_skip_menu", "0");
+			novalk_fastboot_soft_exit(NOVALK_FB_EXIT_MENU);
+		} else {
+			novalk_fastboot_soft_exit(RECOVERY_BOOT);
+		}
+		return;
+	}
+
 	if (idx == FB_BTN_POWEROFF) {
 		struct novalk_prefs p;
 		int bv_ms, bv_lvl;
@@ -1546,20 +1587,7 @@ static void fb_action(int idx)
 	nova_haptic_stop();
 	mdelay(300);
 
-	if (idx == FB_BTN_MENU) {
-		set_env("cosmic_skip_menu", "0");
-		Set_Clr_RTC_PDN1_bit13(false);
-		Set_RTC_Recovery_Mode(false);
-		mtk_arch_reset(1);
-		return;
-	}
-
-	if (idx == FB_BTN_RECOVERY) {
-		Set_RTC_Recovery_Mode(1);
-		Set_Clr_RTC_PDN1_bit13(true);
-		mtk_arch_reset(1);
-		return;
-	}
+	/* MENU/RECOVERY handled softly at the top (no reset). */
 
 	rtc_bbpu_power_down();
 	for (i = 0; i < 10; i++) {
@@ -1604,6 +1632,13 @@ static int fb_touch_thread(void *arg)
 			kedge = kmask & ~prev_kmask;
 		prev_kmask = kmask;
 		kmask_seeded = 1;
+		if (!g_fb_ui_active) {
+			/* Parked outside fastboot (menu/boot in progress on
+			 * the main thread): no touch reads, no paints. */
+			kmask_seeded = 0;
+			thread_sleep(50);
+			continue;
+		}
 		if (fb_touch_blocked()) {
 			/* the finger has to lift again afterwards */
 			latched = 1;
@@ -1923,6 +1958,7 @@ void novalk_fastboot_ui_show(void)
 
 	gfx_present_full();
 	g_ui_shown = 1;
+	g_fb_ui_active = 1;
 
 #ifdef MTK_TPD_SUPPORT
 	fb_touch_start();

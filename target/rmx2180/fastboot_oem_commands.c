@@ -137,14 +137,12 @@ static void cmd_oem_novalk_reboot_menu(const char *arg, void *data, unsigned sz)
 	(void)data;
 	(void)sz;
 
-	/* show the boot menu on next boot */
+	/* show the boot menu next (soft exit, no reset) */
 	set_env("cosmic_skip_menu", "0");
-	fastboot_okay("");
-	udc_stop();
-	mdelay(300);
 	Set_Clr_RTC_PDN1_bit13(false);
 	Set_RTC_Recovery_Mode(false);
-	mtk_arch_reset(1);
+	fastboot_okay("");
+	novalk_fastboot_soft_exit(NOVALK_FB_EXIT_MENU);
 }
 
 static void cmd_oem_reboot_system(const char *arg, void *data, unsigned sz)
@@ -156,12 +154,63 @@ static void cmd_oem_reboot_system(const char *arg, void *data, unsigned sz)
 	/* platform-tools rejects "reboot system"/"--no-menu" host-side; this
 	 * oem command is the reachable path to the same skip-menu flag. */
 	set_env("cosmic_skip_menu", "1");
-	fastboot_okay("");
-	udc_stop();
-	mdelay(300);
 	Set_Clr_RTC_PDN1_bit13(false);
 	Set_RTC_Recovery_Mode(false);
-	mtk_arch_reset(1);
+	novalk_combo_direct_boot = 1;
+	fastboot_okay("");
+	novalk_fastboot_soft_exit(NORMAL_BOOT);
+}
+
+static void cmd_oem_boot_system(const char *arg, void *data, unsigned sz)
+{
+	(void)data;
+	(void)sz;
+
+	while (arg && *arg == ' ')
+		arg++;
+	if (arg && *arg) {
+#ifdef MTK_AB_OTA_UPDATER
+		int r;
+
+		if (!strcmp(arg, "a"))
+			r = set_active_slot(BOOTCTRL_SUFFIX_A);
+		else if (!strcmp(arg, "b"))
+			r = set_active_slot(BOOTCTRL_SUFFIX_B);
+		else {
+			fastboot_fail("usage: oem boot-system [a|b]");
+			return;
+		}
+		if (r) {
+			fastboot_fail("set_active failed");
+			return;
+		}
+#else
+		fastboot_fail("not A/B");
+		return;
+#endif
+	}
+	Set_Clr_RTC_PDN1_bit13(false);
+	Set_RTC_Recovery_Mode(false);
+	novalk_combo_direct_boot = 1;
+	fastboot_okay("");
+	novalk_fastboot_soft_exit(NORMAL_BOOT);
+}
+
+static void cmd_oem_boot_recovery(const char *arg, void *data, unsigned sz)
+{
+	(void)arg;
+	(void)data;
+	(void)sz;
+
+	Set_Clr_RTC_PDN1_bit13(false);
+	Set_RTC_Recovery_Mode(false);
+	fastboot_okay("");
+	novalk_fastboot_soft_exit(RECOVERY_BOOT);
+}
+
+static void cmd_oem_boot_menu(const char *arg, void *data, unsigned sz)
+{
+	cmd_oem_novalk_reboot_menu(arg, data, sz);
 }
 
 static void cmd_oem_cat(const char *arg, void *data, unsigned sz)
@@ -492,6 +541,9 @@ void fastboot_oem_register(void)
 	fastboot_register("oem backlight", cmd_oem_novalk_backlight, TRUE, FALSE);
 	fastboot_register("oem reboot-menu", cmd_oem_novalk_reboot_menu, TRUE, FALSE);
 	fastboot_register("oem reboot-system", cmd_oem_reboot_system, TRUE, FALSE);
+	fastboot_register("oem boot-system", cmd_oem_boot_system, TRUE, FALSE);
+	fastboot_register("oem boot-recovery", cmd_oem_boot_recovery, TRUE, FALSE);
+	fastboot_register("oem boot-menu", cmd_oem_boot_menu, TRUE, FALSE);
 	fastboot_register("oem ramoops", cmd_oem_ramoops, TRUE, FALSE);
 	fastboot_register("oem ramoops-info", cmd_oem_ramoops_info, TRUE, FALSE);
 	fastboot_register("oem ramoops-hex", cmd_oem_ramoops_hex, TRUE, FALSE);

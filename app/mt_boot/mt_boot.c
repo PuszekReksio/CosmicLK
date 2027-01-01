@@ -40,6 +40,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <kernel/thread.h>
+#include <kernel/timer.h>
 #include <arch/ops.h>
 #include <ctype.h>
 #include <target.h>
@@ -2109,8 +2110,43 @@ void mt_boot_init(const struct app_descriptor *app)
 	goto lk_debug;
 #endif
 
-	if (g_boot_mode == FASTBOOT)
-		goto fastboot;
+	/*
+	 * Fastboot session(s) without reset: the handler thread runs the
+	 * command loop; a soft-exit request (MENU button, oem boot-*,
+	 * reboot commands) finishes it, we park here until done, then
+	 * either loop into the boot menu (which may re-select fastboot)
+	 * or fall through to the normal security/lock/boot path below.
+	 */
+	while (g_boot_mode == FASTBOOT) {
+		extern timer_t wdt_timer;
+
+		g_fastboot_exit_request = 0;
+		g_fastboot_exit_to_menu = 0;
+		g_fastboot_handler_done = 0;
+		target_fastboot_init();
+		if (!usb_init) {
+			udc_init(&surf_udc_device);
+			usb_init = 1;
+		}
+		mt_part_dump();
+		sz = target_get_max_flash_size();
+		fastboot_init(target_get_scratch_address(), sz);
+		udc_start();
+		while (!g_fastboot_handler_done)
+			thread_sleep(10);
+		udc_stop();
+		if (!g_fastboot_exit_to_menu) {
+			timer_cancel(&wdt_timer);
+			mtk_wdt_restart();
+			break;
+		}
+		g_fastboot_exit_to_menu = 0;
+		g_boot_mode = NORMAL_BOOT;
+		mtk_wdt_disable();
+		boot_menu_select();
+		mtk_wdt_init();
+		Set_Clr_RTC_PDN1_bit13(false);
+	}
 
 #ifdef MTK_SECURITY_SW_SUPPORT
 #if MTK_FORCE_VERIFIED_BOOT_SIG_VFY
@@ -2144,15 +2180,6 @@ void mt_boot_init(const struct app_descriptor *app)
 		mtk_arch_reset(1);
 	}
 
-fastboot:
-	target_fastboot_init();
-	if (!usb_init)
-		udc_init(&surf_udc_device);
-
-	mt_part_dump();
-	sz = target_get_max_flash_size();
-	fastboot_init(target_get_scratch_address(), sz);
-	udc_start();
 
 #ifdef MTK_DEBUG_SHELL
 lk_debug:

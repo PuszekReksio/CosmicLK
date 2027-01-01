@@ -19,6 +19,10 @@
 #include <dev/udc.h>
 #include <dev/mrdump.h>
 #include <env.h>
+#ifdef MTK_AB_OTA_UPDATER
+#include <bootctrl.h>
+extern int set_active_slot(const char *suffix);
+#endif
 #include "../../platform/common/boot_menu/lock_store.h"
 #include "../../platform/common/boot_menu/nova_gfx.h"
 #ifdef MTK_TPD_SUPPORT
@@ -1013,14 +1017,12 @@ static void cmd_oem_novalk_reboot_menu(const char *arg, void *data, unsigned sz)
 	(void)data;
 	(void)sz;
 
-	/* show the boot menu on next boot */
+	/* show the boot menu next (soft exit, no reset) */
 	set_env("cosmic_skip_menu", "0");
-	fastboot_okay("");
-	udc_stop();
-	mdelay(300);
 	Set_Clr_RTC_PDN1_bit13(false);
 	Set_RTC_Recovery_Mode(false);
-	mtk_arch_reset(1);
+	fastboot_okay("");
+	novalk_fastboot_soft_exit(NOVALK_FB_EXIT_MENU);
 }
 
 static void cmd_oem_reboot_system(const char *arg, void *data, unsigned sz)
@@ -1032,12 +1034,63 @@ static void cmd_oem_reboot_system(const char *arg, void *data, unsigned sz)
 	/* platform-tools rejects "reboot system"/"--no-menu" host-side; this
 	 * oem command is the reachable path to the same skip-menu flag. */
 	set_env("cosmic_skip_menu", "1");
-	fastboot_okay("");
-	udc_stop();
-	mdelay(300);
 	Set_Clr_RTC_PDN1_bit13(false);
 	Set_RTC_Recovery_Mode(false);
-	mtk_arch_reset(1);
+	novalk_combo_direct_boot = 1;
+	fastboot_okay("");
+	novalk_fastboot_soft_exit(NORMAL_BOOT);
+}
+
+static void cmd_oem_boot_system(const char *arg, void *data, unsigned sz)
+{
+	(void)data;
+	(void)sz;
+
+	while (arg && *arg == ' ')
+		arg++;
+	if (arg && *arg) {
+#ifdef MTK_AB_OTA_UPDATER
+		int r;
+
+		if (!strcmp(arg, "a"))
+			r = set_active_slot(BOOTCTRL_SUFFIX_A);
+		else if (!strcmp(arg, "b"))
+			r = set_active_slot(BOOTCTRL_SUFFIX_B);
+		else {
+			fastboot_fail("usage: oem boot-system [a|b]");
+			return;
+		}
+		if (r) {
+			fastboot_fail("set_active failed");
+			return;
+		}
+#else
+		fastboot_fail("not A/B");
+		return;
+#endif
+	}
+	Set_Clr_RTC_PDN1_bit13(false);
+	Set_RTC_Recovery_Mode(false);
+	novalk_combo_direct_boot = 1;
+	fastboot_okay("");
+	novalk_fastboot_soft_exit(NORMAL_BOOT);
+}
+
+static void cmd_oem_boot_recovery(const char *arg, void *data, unsigned sz)
+{
+	(void)arg;
+	(void)data;
+	(void)sz;
+
+	Set_Clr_RTC_PDN1_bit13(false);
+	Set_RTC_Recovery_Mode(false);
+	fastboot_okay("");
+	novalk_fastboot_soft_exit(RECOVERY_BOOT);
+}
+
+static void cmd_oem_boot_menu(const char *arg, void *data, unsigned sz)
+{
+	cmd_oem_novalk_reboot_menu(arg, data, sz);
 }
 
 #if NOVALK_DEBUG
@@ -1097,6 +1150,9 @@ static void cmd_oem_help(const char *arg, void *data, unsigned sz)
 	fastboot_info("  oem backlight [1-100]");
 	fastboot_info("  oem reboot-menu");
 	fastboot_info("  oem reboot-system    reboot to system without boot menu");
+	fastboot_info("  oem boot-system [a|b]  boot system now (no reboot)");
+	fastboot_info("  oem boot-recovery      boot recovery now (no reboot)");
+	fastboot_info("  oem boot-menu          show boot menu (no reboot)");
 	fastboot_info("  oem lcm-info");
 #if NOVALK_DEBUG
 #ifdef MTK_TPD_SUPPORT
@@ -1125,6 +1181,9 @@ void fastboot_oem_register(void)
 	fastboot_register("oem backlight", cmd_oem_novalk_backlight, TRUE, FALSE);
 	fastboot_register("oem reboot-menu", cmd_oem_novalk_reboot_menu, TRUE, FALSE);
 	fastboot_register("oem reboot-system", cmd_oem_reboot_system, TRUE, FALSE);
+	fastboot_register("oem boot-system", cmd_oem_boot_system, TRUE, FALSE);
+	fastboot_register("oem boot-recovery", cmd_oem_boot_recovery, TRUE, FALSE);
+	fastboot_register("oem boot-menu", cmd_oem_boot_menu, TRUE, FALSE);
 #if NOVALK_DEBUG
 #ifdef MTK_TPD_SUPPORT
 	fastboot_register("oem touch-debug", cmd_oem_touch_debug, TRUE, FALSE);
