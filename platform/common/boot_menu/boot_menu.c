@@ -576,11 +576,9 @@ int novalk_undervoltage_poll(void)
 #endif
 	}
 	mv = get_bat_volt(5);
-	pct = (mv - 3000) * 100 / 1200;
+	pct = nova_battery_percent(mv);
 	if (pct < 0)
 		pct = 0;
-	else if (pct > 100)
-		pct = 100;
 	charging = (upmu_is_chr_det() == KAL_TRUE);
 	/* Recovered: leave the guard immediately (return 2) instead of
 	 * waiting for the charger loop's end-of-iteration re-read -

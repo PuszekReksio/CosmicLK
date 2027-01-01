@@ -362,11 +362,40 @@ int get_chr_volt(void)
 int get_bat_volt(int times)
 {
 	int bat_vol;
+	static ulong last_ms;
+	static int corr_mv;
+	ulong now;
 
 	if (chr_cust_data.power_path_support == true)
 		bat_vol = get_i_sense_volt(times);
 	else
 		bat_vol = get_bat_sense_volt(times);
+
+	/* Report IR-compensated voltage: terminal voltage rides ~I*R
+	 * above OCV while charging (below it while discharging), so
+	 * uncompensated readings made the displayed SOC drop ~15%
+	 * the moment the charger was unplugged. ~100 mohm pack
+	 * resistance; gauge current refreshed at most once/sec. */
+	now = get_timer(0);
+	if (now - last_ms >= 1000) {
+		bool is_charging = false;
+		int bat_current = 0;
+
+		last_ms = now;
+		corr_mv = 0;
+		if (upmu_is_chr_det() == KAL_TRUE &&
+		    gauge_get_current(&is_charging, &bat_current) == 0 &&
+		    bat_current > 0 && bat_current <= 4000) {
+			int ma = is_charging ? bat_current : -bat_current;
+
+			corr_mv = ma / 10;	/* 100 mohm: mV = mA * 0.1 */
+			if (corr_mv > 300)
+				corr_mv = 300;
+			else if (corr_mv < -300)
+				corr_mv = -300;
+		}
+	}
+	bat_vol -= corr_mv;
 
 	return bat_vol;
 }
