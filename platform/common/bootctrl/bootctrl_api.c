@@ -126,6 +126,8 @@ static int read_write_partition_info(struct bootloader_control *bctrl, int mode)
 			pal_log_err("[LK] read_write_partition_info partition_write failed, unknown mode\n");
 			return ret;
 		}
+		memcpy(&boot_control, bctrl, sizeof(struct bootloader_control));
+		bootctl_exists = 1;
 	} else {
 		pal_log_err("[LK] unknown mode, ret: 0x%x\n", ret);
 		return ret;

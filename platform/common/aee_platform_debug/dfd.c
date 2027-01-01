@@ -48,6 +48,7 @@
 #include <plat_sram_flag.h>
 
 
+#if NOVALK_DEBUG
 static unsigned int dfd_internal_dump_triggered;
 static struct decoded_lastpc *lastpc;
 #ifdef ENABLE_RETURN_STACK
@@ -627,3 +628,57 @@ void dfd_put(void **data)
 	if (dfd_dump_type == DFD_DUMP_TO_SRAM)
 		free(*data);
 }
+#else
+/* Production: skip the big little_core/big_core last-PC tables and decoder. */
+u64 dfd_decode(const u64 *raw, const struct reg_collector *collector,
+	       const bool count_header_row)
+{
+	(void)raw;
+	(void)collector;
+	(void)count_header_row;
+	return 0;
+}
+
+unsigned int dfd_internal_dump_before_reboot(void)
+{
+	return 0;
+}
+
+unsigned int dfd_internal_dump_get_decoded_lastpc(char *buf,
+						  unsigned int max_buf_size)
+{
+	(void)buf;
+	(void)max_buf_size;
+	return 0;
+}
+
+unsigned int dfd_get_decoded_return_stack(char *buf, unsigned int max_buf_size)
+{
+	(void)buf;
+	(void)max_buf_size;
+	return 0;
+}
+
+int dfd_get(void **data, int *len)
+{
+	if (data)
+		*data = 0;
+	if (len)
+		*len = 0;
+	return 0;
+}
+
+void dfd_put(void **data)
+{
+	(void)data;
+}
+
+unsigned int get_efuse_dfd_disabled(void)
+{
+	return 1;
+}
+
+void __attribute__((weak)) plat_dump_dfd_status(void)
+{
+}
+#endif

@@ -661,6 +661,9 @@ void cmd_getvar(const char *arg, void *data, unsigned sz)
 
 void cmd_reboot(const char *arg, void *data, unsigned sz)
 {
+	/* arg trails "reboot" (" system"/" --no-menu"), so a token match suffices. */
+	if (arg && (strstr(arg, "no-menu") || strstr(arg, "system")))
+		set_env("cosmic_skip_menu", "1");
 	dprintf(INFO, "rebooting the device\n");
 	fastboot_okay("");
 #ifdef MTK_MRDUMP_SUPPORT
@@ -691,6 +694,13 @@ void cmd_reboot_bootloader(const char *arg, void *data, unsigned sz)
 
 	Set_Clr_RTC_PDN1_bit13(true); //Set RTC fastboot bit
 	mtk_arch_reset(1); //bypass pwr key when reboot
+}
+
+void cmd_reboot_system(const char *arg, void *data, unsigned sz)
+{
+	dprintf(INFO, "rebooting the device to system (skip menu)\n");
+	set_env("cosmic_skip_menu", "1");
+	cmd_reboot(arg, data, sz);
 }
 
 extern unsigned int g_kmem_off;

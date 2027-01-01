@@ -51,6 +51,12 @@ const char *get_suffix(void)
 	return suffix_null;
 }
 
+int set_active_slot(const char *suffix)
+{
+	(void)suffix;
+	return -1;
+}
+
 int increase_tries_remaining(void)
 {
 	return 0;

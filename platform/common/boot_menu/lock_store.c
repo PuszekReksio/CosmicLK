@@ -81,8 +81,25 @@ static void prefs_set_defaults(struct novalk_prefs *p)
 	p->game2048_best = 0;
 	p->pacman_best = 0;
 	p->clock_12h = 0;
-	p->rsvd0 = 0;
+	p->status_bar_offset = 0;
+	p->haptic_level = 80;
 	p->tz_offset_min = NOVALK_TZ_DEFAULT_MIN;
+	p->language = 0;
+	p->boot_slot = 2;
+	p->esd_disable = 0;
+	p->auto_boot_dest = NOVALK_AUTOBOOT_SYSTEM;
+	p->boot_vib = 0;
+	p->boot_vib_level = 0;
+	p->boot_vib_ms = 0;
+	p->boot_cat_anim = 0;
+	p->title_glow = 0;
+	p->coins_total = 0;
+	/* old records: appended zeroed pad bytes read 0 = NOVALK_KEYACT_NONE / toggle off */
+	p->key_pwr_volup = NOVALK_KEYACT_NONE;
+	p->key_pwr_voldn = NOVALK_KEYACT_NONE;
+	p->key_pwr_both = NOVALK_KEYACT_NONE;
+	p->key_pwr = NOVALK_KEYACT_NONE;
+	p->key_pwr_dangerous = 0;
 }
 
 static void prefs_sanitize(struct novalk_prefs *p)
@@ -90,8 +107,8 @@ static void prefs_sanitize(struct novalk_prefs *p)
 	p->magic = PREFS_MAGIC;
 	if (p->theme_id >= NOVALK_THEME_COUNT)
 		p->theme_id = 0;
-	if (p->brightness < 15)
-		p->brightness = 15;
+	if (p->brightness < 1)
+		p->brightness = 1;
 	if (p->brightness > 100)
 		p->brightness = 100;
 	p->haptics = p->haptics ? 1 : 0;
@@ -101,11 +118,45 @@ static void prefs_sanitize(struct novalk_prefs *p)
 	p->touch_diag = p->touch_diag ? 1 : 0;
 	p->snake_walls = p->snake_walls ? 1 : 0;
 	p->clock_12h = p->clock_12h ? 1 : 0;
-	p->rsvd0 = 0;
+	if (p->status_bar_offset > 100)
+		p->status_bar_offset = 100;
+	if (p->haptic_level > 100)
+		p->haptic_level = 100;
+	if (p->haptic_level == 0)
+		p->haptics = 0;
 	if (p->tz_offset_min < NOVALK_TZ_MIN_MIN)
 		p->tz_offset_min = NOVALK_TZ_MIN_MIN;
 	if (p->tz_offset_min > NOVALK_TZ_MAX_MIN)
 		p->tz_offset_min = NOVALK_TZ_MAX_MIN;
+	if (p->language > 2)
+		p->language = 0;
+	if (p->boot_slot > 2)
+		p->boot_slot = 2;
+	p->esd_disable = p->esd_disable ? 1 : 0;
+	if (p->auto_boot_dest >= NOVALK_AUTOBOOT_COUNT)
+		p->auto_boot_dest = NOVALK_AUTOBOOT_SYSTEM;
+	if (p->boot_vib > NOVALK_BOOT_VIB_OFF)
+		p->boot_vib = 0;
+	if (p->boot_vib_level > 100)
+		p->boot_vib_level = 100;
+	if (p->boot_vib_ms > 300)
+		p->boot_vib_ms = 300;
+	if (p->boot_cat_anim > NOVALK_CAT_ANIM_OFF)
+		p->boot_cat_anim = 0;
+	if (p->title_glow > NOVALK_GLOW_OFF)
+		p->title_glow = 0;
+	if (p->key_pwr_volup >= NOVALK_KEYACT_COUNT)
+		p->key_pwr_volup = NOVALK_KEYACT_NONE;
+	if (p->key_pwr_voldn >= NOVALK_KEYACT_COUNT)
+		p->key_pwr_voldn = NOVALK_KEYACT_NONE;
+	if (p->key_pwr_both >= NOVALK_KEYACT_COUNT)
+		p->key_pwr_both = NOVALK_KEYACT_NONE;
+	if (p->key_pwr >= NOVALK_KEYACT_COUNT)
+		p->key_pwr = NOVALK_KEYACT_NONE;
+	p->key_pwr_dangerous = p->key_pwr_dangerous ? 1 : 0;
+	/* Sesion ilimitada (umbral NOVALK_COINS_UNLIMITED) efimera: nunca se persiste; al reiniciar vuelve a 0 (en RAM de sesion se conserva). */
+	if (p->coins_total >= NOVALK_COINS_UNLIMITED)
+		p->coins_total = 0;
 }
 
 static void prefs_pack_into(struct lock_rec *rec, const struct novalk_prefs *p)
@@ -125,8 +176,23 @@ static void prefs_unpack_from(const struct lock_rec *rec)
 			/* V1 had no clock settings: add the new defaults. */
 			tmp.magic = PREFS_MAGIC;
 			tmp.clock_12h = 0;
-			tmp.rsvd0 = 0;
+			tmp.status_bar_offset = 0;
+			tmp.haptic_level = 80;
 			tmp.tz_offset_min = NOVALK_TZ_DEFAULT_MIN;
+			tmp.language = 0;
+			tmp.boot_slot = 2;
+			tmp.esd_disable = 0;
+			tmp.boot_vib = 0;
+			tmp.boot_vib_level = 0;
+			tmp.boot_vib_ms = 0;
+			tmp.boot_cat_anim = 0;
+			tmp.title_glow = 0;
+			tmp.coins_total = 0;
+			tmp.key_pwr_volup = NOVALK_KEYACT_NONE;
+			tmp.key_pwr_voldn = NOVALK_KEYACT_NONE;
+			tmp.key_pwr_both = NOVALK_KEYACT_NONE;
+			tmp.key_pwr = NOVALK_KEYACT_NONE;
+			tmp.key_pwr_dangerous = 0;
 		}
 		prefs_sanitize(&tmp);
 		cur_prefs = tmp;
@@ -420,22 +486,30 @@ static int area_is_free(const struct lock_part *p)
 	u32 img_size;
 	u64 off;
 
-	if (read_sector(p, 0, sec))
+	if (read_sector(p, 0, sec)) {
+		dprintf(CRITICAL, "[LOCK] area_is_free %s: header read failed size %llu\n", p->name, (unsigned long long)p->size);
 		return 0;
+	}
 
 	magic = *(u32 *)(void *)sec;
 	img_size = *(u32 *)(void *)(sec + 4);
-	if (magic != MTK_IMG_MAGIC)
+	if (magic != MTK_IMG_MAGIC) {
+		dprintf(CRITICAL, "[LOCK] area_is_free %s: bad magic 0x%08x size %llu\n", p->name, magic, (unsigned long long)p->size);
 		return 0;
+	}
 
 	/* The image (payload + header) must end before the guard area. */
-	if ((u64)img_size + SECTOR > p->size - SLOT_AREA - BLANK_GUARD)
+	if ((u64)img_size + SECTOR > p->size - SLOT_AREA - BLANK_GUARD) {
+		dprintf(CRITICAL, "[LOCK] area_is_free %s: img_size %u too large size %llu\n", p->name, img_size, (unsigned long long)p->size);
 		return 0;
+	}
 
 	for (off = p->size - SLOT_AREA - BLANK_GUARD;
 	     off < p->size - SLOT_AREA; off += SECTOR) {
-		if (read_sector(p, off, sec) || !sector_blank(sec))
+		if (read_sector(p, off, sec) || !sector_blank(sec)) {
+			dprintf(CRITICAL, "[LOCK] area_is_free %s: guard not blank/read fail at %llu size %llu\n", p->name, (unsigned long long)off, (unsigned long long)p->size);
 			return 0;
+		}
 	}
 
 	return 1;

@@ -35,7 +35,7 @@ git -C "$TOOLCHAIN_DIR" checkout "$TOOLCHAIN_COMMIT"
 
 echo "[3/4] Making scripts executable..."
 cd "$(dirname "$0")/.."
-chmod +x scripts/mkimage
+chmod +x scripts/mkimage scripts/sign/SignTool scripts/sign/SignTool_2048
 find scripts/ -type f -name '*.sh' -exec chmod +x {} +
 
 echo "[4/4] Checking toolchain..."

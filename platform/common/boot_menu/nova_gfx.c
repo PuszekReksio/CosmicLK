@@ -11,6 +11,7 @@
 #include "nova_gfx.h"
 
 extern int get_bat_volt(int times);
+extern int primary_display_get_vsync_interval(void);
 extern kal_bool pmic_chrdet_status(void);
 
 static const struct nova_theme g_themes[NOVALK_THEME_COUNT] = {
@@ -58,6 +59,24 @@ static const struct nova_theme g_themes[NOVALK_THEME_COUNT] = {
 		0xB27CFF, 0x6638B5, 0x472485,
 		0xF6F2FF, 0xA698C7,
 		0x44E096, 0xFFC057, 0xFF5E7E
+	},
+	{
+		"ASTRO BLACK",
+		0x1B1C20, 0x0E0F12, 0x141519,
+		0x22242B, 0x2C2F38, 0x2A3548,
+		0x343842, 0x55617A,
+		0x7E93B3, 0x46586E, 0x2C3A4F,
+		0xF4F6F8, 0x9AA3B2,
+		0x3CE08A, 0xFFB84D, 0xFF5A6E
+	},
+	{
+		"CRYSTAL BLUE",
+		0x14324A, 0x0C2233, 0x102B3F,
+		0x1C4258, 0x26536F, 0x4A89B8,
+		0x2E5A78, 0x4A7FA6,
+		0xA8D4F0, 0x2C5A7A, 0x2E6EA8,
+		0xF2F8FF, 0x9FC0D8,
+		0x3CE08A, 0xFFB84D, 0xFF5A6E
 	}
 };
 
@@ -78,6 +97,8 @@ static unsigned int g_fb_stride;
 static unsigned int g_bpp;
 static int g_dirty_y0, g_dirty_y1;
 static int g_init_depth;
+static int g_clip_y0, g_clip_y1;
+static int g_direct;
 
 static u32 isqrt32(u32 n)
 {
@@ -132,6 +153,9 @@ int gfx_init(int use_backbuffer)
 
 	g_dirty_y0 = g_h;
 	g_dirty_y1 = 0;
+	g_clip_y0 = 0;
+	g_clip_y1 = g_h;
+	g_direct = 0;
 	return 0;
 }
 
@@ -193,28 +217,185 @@ void gfx_mark_dirty(int y0, int y1)
 		g_dirty_y1 = y1;
 }
 
+void gfx_set_direct(int on)
+{
+	g_direct = on ? 1 : 0;
+}
+
+void gfx_sync_shadow(void)
+{
+	int y;
+
+	if (!g_shadow || !g_fb || g_bpp != 4u || g_w <= 0 || g_h <= 0)
+		return;
+	if (g_fb_stride == (unsigned int)g_w) {
+		memcpy(g_shadow, g_fb, (size_t)g_w * (size_t)g_h * 4u);
+	} else {
+		for (y = 0; y < g_h; y++)
+			memcpy(g_shadow + (size_t)y * (size_t)g_w,
+			       g_fb + (size_t)y * (size_t)g_fb_stride,
+			       (size_t)g_w * 4u);
+	}
+}
+
 static inline u32 *gfx_row_ptr(int y)
 {
-	if (g_shadow)
+	if (g_shadow && !g_direct)
 		return g_shadow + (size_t)y * (size_t)g_w;
 	return g_fb + (size_t)y * (size_t)g_fb_stride;
+}
+
+void gfx_set_clip_y(int y0, int y1)
+{
+	if (y0 < 0)
+		y0 = 0;
+	if (y1 > g_h)
+		y1 = g_h;
+	if (y0 > y1)
+		y0 = y1;
+	g_clip_y0 = y0;
+	g_clip_y1 = y1;
+}
+
+void gfx_save_rect(int x, int y, int w, int h, u32 *buf)
+{
+	int x0 = x, x1 = x + w;
+	int y0 = y, y1 = y + h;
+	int row;
+
+	if (!buf || w <= 0 || h <= 0)
+		return;
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > g_w) x1 = g_w;
+	if (y1 > g_h) y1 = g_h;
+	for (row = y0; row < y1; row++)
+		memcpy(buf + (size_t)(row - y) * (size_t)w + (size_t)(x0 - x),
+		       gfx_row_ptr(row) + x0, (size_t)(x1 - x0) * 4u);
+}
+
+void gfx_restore_rect(int x, int y, int w, int h, const u32 *buf)
+{
+	int x0 = x, x1 = x + w;
+	int y0 = y, y1 = y + h;
+	int row;
+
+	if (!buf || w <= 0 || h <= 0)
+		return;
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > g_w) x1 = g_w;
+	if (y1 > g_h) y1 = g_h;
+	if (x0 >= x1 || y0 >= y1)
+		return;
+	for (row = y0; row < y1; row++)
+		memcpy(gfx_row_ptr(row) + x0,
+		       buf + (size_t)(row - y) * (size_t)w + (size_t)(x0 - x),
+		       (size_t)(x1 - x0) * 4u);
+	gfx_mark_dirty(y0, y1);
+}
+
+void gfx_restore_rect_stride(int x, int y, int w, int h, const u32 *buf, int stride)
+{
+	int x0 = x, x1 = x + w;
+	int y0 = y, y1 = y + h;
+	int row;
+
+	if (!buf || w <= 0 || h <= 0 || stride < w)
+		return;
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > g_w) x1 = g_w;
+	if (y1 > g_h) y1 = g_h;
+	if (x0 >= x1 || y0 >= y1)
+		return;
+	buf += (size_t)(y0 - y) * (size_t)stride + (size_t)(x0 - x);
+	for (row = y0; row < y1; row++) {
+		memcpy(gfx_row_ptr(row) + x0, buf, (size_t)(x1 - x0) * 4u);
+		buf += stride;
+	}
+	gfx_mark_dirty(y0, y1);
+}
+
+/* Shared frame clock: measured once from the panel vsync (centi-Hz). */
+static u32 g_fperiod_us;
+static u32 g_fperiod_ms;
+static unsigned g_stat_presents;
+static unsigned g_stat_vsync_waits;
+static unsigned g_stat_vsync_timeouts;
+static unsigned g_stat_max_present_ms;
+
+u32 gfx_frame_period_ms(void)
+{
+	int fps_centi;
+
+	if (!g_fperiod_us) {
+		fps_centi = primary_display_get_vsync_interval();
+		if (fps_centi >= 5000 && fps_centi <= 20000)
+			g_fperiod_us = (u32)(100000000 / fps_centi);
+		else
+			g_fperiod_us = 11000u;
+		g_fperiod_ms = g_fperiod_us / 1000u;
+	}
+	return g_fperiod_ms;
+}
+
+u32 gfx_frame_index(void)
+{
+	(void)gfx_frame_period_ms();
+	return (u32)(((u64)get_timer(0) * 1000u) / g_fperiod_us);
+}
+
+int gfx_frame_due(u32 *last_idx)
+{
+	u32 idx = gfx_frame_index();
+
+	if (idx != *last_idx) {
+		*last_idx = idx;
+		return 1;
+	}
+	return 0;
+}
+
+unsigned gfx_present_count(void)
+{
+	return g_stat_presents;
+}
+
+unsigned gfx_vsync_waits(void)
+{
+	return g_stat_vsync_waits;
+}
+
+unsigned gfx_vsync_timeouts(void)
+{
+	return g_stat_vsync_timeouts;
+}
+
+unsigned gfx_max_present_ms(void)
+{
+	return g_stat_max_present_ms;
 }
 
 void gfx_present(void)
 {
 	int y0, y1;
+	unsigned long t0;
+	unsigned dt;
 
 	if (g_w <= 0 || g_h <= 0 || !g_fb)
 		return;
 	if (g_dirty_y0 >= g_dirty_y1)
 		return;
 
+	t0 = get_timer(0);
 	y0 = g_dirty_y0;
 	y1 = g_dirty_y1;
 	g_dirty_y0 = g_h;
 	g_dirty_y1 = 0;
 
-	if (g_shadow && g_bpp == 4u) {
+	if (g_shadow && g_bpp == 4u && !g_direct) {
+		/* No RDMA wait in present: its timeout dumps DDP regs in the fastboot thread and hangs fetch. */
 		if (g_fb_stride == (unsigned int)g_w) {
 			memcpy(g_fb + (size_t)y0 * (size_t)g_w,
 			       g_shadow + (size_t)y0 * (size_t)g_w,
@@ -229,6 +410,10 @@ void gfx_present(void)
 	}
 
 	video_flush_region(y0, y1 - y0);
+	g_stat_presents++;
+	dt = (unsigned)get_timer(t0);
+	if (dt > g_stat_max_present_ms)
+		g_stat_max_present_ms = dt;
 }
 
 void gfx_present_full(void)
@@ -530,7 +715,9 @@ static const struct wp_palette g_wallpapers[NOVALK_THEME_COUNT] = {
 	{ 0x041A17, 0x0B2F28, 0x05141F, 0x10B981, 0x06B6D4, 0x84CC16, 0xDCFFF2, 0x14443B, 0x3BB39A, 0x9AF5D0 },
 	{ 0x1B0D18, 0x321828, 0x120B1F, 0xF97316, 0xEC4899, 0xFACC15, 0xFFF1DC, 0x5A2418, 0xC96A3A, 0xFFD08A },
 	{ 0x1A0817, 0x30102A, 0x110A1E, 0xF43F5E, 0xA855F7, 0xFB923C, 0xFFE4EC, 0x4A1233, 0xB84672, 0xFF9AB8 },
-	{ 0x0B0824, 0x1B1248, 0x091333, 0x8B5CF6, 0x3B82F6, 0xEC4899, 0xEFE8FF, 0x2B1F6B, 0x7A62D8, 0xC4B2FF }
+	{ 0x0B0824, 0x1B1248, 0x091333, 0x8B5CF6, 0x3B82F6, 0xEC4899, 0xEFE8FF, 0x2B1F6B, 0x7A62D8, 0xC4B2FF },
+	{ 0x14151A, 0x1B1C20, 0x0C0D10, 0x5A6B82, 0x3A4152, 0x7E93B3, 0xE8EEF6, 0x23262E, 0x4A5262, 0x93A7C4 },
+	{ 0x0E2C42, 0x17456B, 0x0A1E30, 0x4A89B8, 0x7FB2D9, 0x2E6EA8, 0xEAF6FF, 0x1D4A6B, 0x4A89B8, 0xA8D4F0 }
 };
 
 static u32 wp_hash(u32 x)
@@ -583,6 +770,63 @@ static void draw_soft_orb(int cx, int cy, int rad, u32 col, int max_a)
 		}
 	}
 	gfx_mark_dirty(y0, y1);
+}
+
+static u32 *g_glow_bg;
+static int g_glow_cx, g_glow_cy, g_glow_star, g_glow_dirty;
+static unsigned long g_glow_last;
+static u32 g_glow_last_idx;
+
+static void draw_glow(int cx, int cy, unsigned long now, int star)
+{
+	const struct nova_theme *t = gfx_theme();
+	int s = gfx_sin60((int)((now / 20ul) % 60ul));
+	int p = (s + 1024) / 2;
+
+	draw_soft_orb(cx, cy, 20 + p * 6 / 1024, t->accent_glow, 30 + p * 70 / 1024);
+	draw_soft_orb(cx, cy, 12 + p * 4 / 1024, t->accent, 60 + p * 110 / 1024);
+	if (star)
+		gfx_draw_star_accent(cx, cy, 14, t->accent);
+	else
+		gfx_fill_circle(cx, cy, 6, 0xFFFFFF);
+}
+
+void gfx_glow_begin(int cx, int cy, int star)
+{
+	if (!g_glow_bg)
+		g_glow_bg = (u32 *)malloc((size_t)GLOW_BOX * (size_t)GLOW_BOX * 4u);
+	g_glow_cx = cx;
+	g_glow_cy = cy;
+	g_glow_star = star;
+	g_glow_last = 0;
+	g_glow_dirty = 0;
+	gfx_save_rect(cx - GLOW_BOX / 2, cy - GLOW_BOX / 2, GLOW_BOX, GLOW_BOX, g_glow_bg);
+}
+
+void gfx_glow_tick(void)
+{
+	struct novalk_prefs prefs;
+
+	if (!g_glow_bg || g_direct)
+		return;
+	lockstore_get_prefs(&prefs);
+	if (!novalk_glow_enabled(&prefs)) {
+		if (g_glow_dirty) {
+			gfx_restore_rect(g_glow_cx - GLOW_BOX / 2, g_glow_cy - GLOW_BOX / 2,
+					 GLOW_BOX, GLOW_BOX, g_glow_bg);
+			gfx_present();
+			g_glow_dirty = 0;
+		}
+		return;
+	}
+	if (!gfx_frame_due(&g_glow_last_idx))
+		return;
+	g_glow_last = get_timer(0);
+	gfx_restore_rect(g_glow_cx - GLOW_BOX / 2, g_glow_cy - GLOW_BOX / 2,
+			 GLOW_BOX, GLOW_BOX, g_glow_bg);
+	draw_glow(g_glow_cx, g_glow_cy, g_glow_last, g_glow_star);
+	g_glow_dirty = 1;
+	gfx_present();
 }
 
 static void draw_star_field(const struct wp_palette *wp, int count)
@@ -1165,16 +1409,998 @@ void gfx_draw_line(int x0, int y0, int x1, int y1, int thick, u32 color)
 	gfx_draw_capsule(x0, y0, x1, y1, r, color);
 }
 
+static int g_language = 0;
+static const char *g_tr_last_en;
+static int g_tr_last_lang = -1;
+static const char *g_tr_last_tr;
+
+struct nova_tr_entry {
+	u16 en;
+	u16 es;
+	u16 pl;
+};
+
+/* Compact translation pool: 0 means "return the English input". */
+static const char g_tr_pool[] =
+	"\0"
+	"12-hour AM/PM or 24-hour\0"
+	"12 horas AM/PM o 24 horas\0"
+	"12-godzinny AM/PM lub 24-godzinny\0"
+	"12H AM/PM\0"
+	"24 HOUR\0"
+	"24 HORAS\0"
+	"24 GODZINY\0"
+	"ACTIVE\0"
+	"ACTIVO\0"
+	"AKTYWNE\0"
+	"ACTIVITY CONSOLE\0"
+	"CONSOLA DE ACTIVIDAD\0"
+	"KONSOLA AKTYWNO\300CI\0"
+	"ALIVE\0"
+	"Active\0"
+	"Activa\0"
+	"Aktywny\0"
+	"Active A/B boot partition\0"
+	"Partici\242n activa A/B\0"
+	"Aktywna partycja startowa A/B\0"
+	"Applied immediately and persists across reboots\0"
+	"Aplicado al instante y persiste al reiniciar\0"
+	"Zastosowano od razu i zachowano po restarcie\0"
+	"At least 4 digits\0"
+	"Al menos 4 d\241gitos\0"
+	"Co najmniej 4 cyfry\0"
+	"Aurora Green\0"
+	"Auto-Boot Timer\0"
+	"Temporizador de arranque\0"
+	"Czas autostartu\0"
+	"Auto-booting System in\0"
+	"Arranque autom\240tico del sistema en\0"
+	"Automatyczny start systemu za\0"
+	"BACK\0"
+	"VOLVER\0"
+	"WSTECZ\0"
+	"BATTERY\0"
+	"BATER\326A\0"
+	"BATERIA\0"
+	"BLOCKS\0"
+	"BLOQUES\0"
+	"BLOKI\0"
+	"BOOT LOADER\0"
+	"CARGADOR DE ARRANQUE\0"
+	"BOOTLOADER\0"
+	"BOOT LOGS\0"
+	"REGISTROS DE ARRANQUE\0"
+	"LOGI STARTU\0"
+	"BOOT SLOT\0"
+	"RANURA DE ARRANQUE\0"
+	"SLOT STARTOWY\0"
+	"Boot Android automatically\0"
+	"Inicia Android autom\240ticamente\0"
+	"Uruchamiaj Androida automatycznie\0"
+	"Boot Android recovery\0"
+	"Recovery de Android\0"
+	"Uruchom recovery Androida\0"
+	"Boot Touch Diag\0"
+	"Diag. t\240ctil de arranque\0"
+	"Diagnostyka dotyku przy starcie\0"
+	"Boot menu is now protected\0"
+	"El men\243 de arranque est\240 protegido\0"
+	"Menu startowe jest teraz chronione\0"
+	"Boot menu is now unlocked\0"
+	"El men\243 de arranque est\240 desbloqueado\0"
+	"Menu startowe jest teraz odblokowane\0"
+	"Boot to Android\0"
+	"Arrancar Android\0"
+	"Uruchom Androida\0"
+	"Boot to System\0"
+	"Arrancar sistema\0"
+	"Uruchom system\0"
+	"CALCULATOR\0"
+	"CALCULADORA\0"
+	"KALKULATOR\0"
+	"CANCEL\0"
+	"CANCELAR\0"
+	"ANULUJ\0"
+	"CHANGE PASSWORD\0"
+	"CAMBIAR CLAVE\0"
+	"ZMIE\276 HAS\274O\0"
+	"CHARGING\0"
+	"CARGANDO\0"
+	"\274ADOWANIE\0"
+	"CHIPSET\0"
+	"CLEAR\0"
+	"LIMPIAR\0"
+	"WYCZY\300\270\0"
+	"CLEAR CANVAS\0"
+	"BORRAR LIENZO\0"
+	"WYCZY\300\270 P\274\340TNO\0"
+	"CLOCK\0"
+	"RELOJ\0"
+	"ZEGAR\0"
+	"COMPLETE\0"
+	"COMPLETADO\0"
+	"ZAKO\276CZONO\0"
+	"CONFIRM\0"
+	"CONFIRMAR\0"
+	"POTWIERD\302\0"
+	"CONNECTED\0"
+	"CONECTADO\0"
+	"PO\274\266CZONO\0"
+	"CONNSYS ALIVE\0"
+	"CONNSYS ACTIVO\0"
+	"CONNSYS AKTYWNY\0"
+	"CONNSYS BRING-UP\0"
+	"INICIO CONNSYS\0"
+	"URUCHAMIANIE CONNSYS\0"
+	"CONNSYS MCU\0"
+	"MCU CONNSYS\0"
+	"Calc\0"
+	"Kalk\0"
+	"Changes persist across reboots\0"
+	"Los cambios persisten al reiniciar\0"
+	"Zmiany zachowuj\267 si\273 po restarcie\0"
+	"Choose the language for all CosmicLK menus\0"
+	"Elige el idioma de todos los men\243s de CosmicLK\0"
+	"Wybierz j\273zyk dla wszystkich menu CosmicLK\0"
+	"Choose unlock method\0"
+	"Elige el m\202todo de desbloqueo\0"
+	"Wybierz metod\273 odblokowania\0"
+	"Clock\0"
+	"Reloj\0"
+	"Zegar\0"
+	"Clock Format\0"
+	"Formato de reloj\0"
+	"Format zegara\0"
+	"Connect at least 4 dots\0"
+	"Conecta al menos 4 puntos\0"
+	"Po\275\267cz co najmniej 4 kropki\0"
+	"Connect phone to PC via USB\0"
+	"Conecta el tel\202fono al PC por USB\0"
+	"Pod\275\267cz telefon do PC przez USB\0"
+	"Continuing unprotected\0"
+	"Continuando sin protecci\242n\0"
+	"Kontynuowanie bez ochrony\0"
+	"Could not change boot slot\0"
+	"No se pudo cambiar la ranura\0"
+	"Nie mo\305na zmieni\271 slotu startowego\0"
+	"Crimson Nebula\0"
+	"DEVICE\0"
+	"DISPOSITIVO\0"
+	"URZ\266DZENIE\0"
+	"DEVICE TELEMETRY\0"
+	"TELEMETR\326A DEL EQUIPO\0"
+	"TELEMETRIA URZ\266DZENIA\0"
+	"DIAGNOSTICS\0"
+	"DIAGN\340STICO\0"
+	"DIAGNOSTYKA\0"
+	"DISABLED\0"
+	"DESACTIVADO\0"
+	"WY\274\266CZONE\0"
+	"DISCHARGING\0"
+	"DESCARGANDO\0"
+	"ROZ\274ADOWANIE\0"
+	"DISCONNECTED\0"
+	"DESCONECTADO\0"
+	"ROZ\274\266CZONO\0"
+	"DISPLAY\0"
+	"PANTALLA\0"
+	"EKRAN\0"
+	"DOWN\0"
+	"ABAJO\0"
+	"D\340\274\0"
+	"Diag\0"
+	"Dot already used\0"
+	"Punto ya usado\0"
+	"Kropka ju\305 u\305yta\0"
+	"Draw current pattern\0"
+	"Dibuja el patr\242n actual\0"
+	"Narysuj bie\305\267cy wz\242r\0"
+	"Draw new pattern\0"
+	"Dibuja el patr\242n nuevo\0"
+	"Narysuj nowy wz\242r\0"
+	"Draw pattern again\0"
+	"Repite el patr\242n\0"
+	"Narysuj wz\242r ponownie\0"
+	"Draw pattern to unlock\0"
+	"Dibuja el patr\242n para desbloquear\0"
+	"Narysuj wz\242r, aby odblokowa\271\0"
+	"ERROR\0"
+	"B\274\266D\0"
+	"EXACT\0"
+	"EXACTO\0"
+	"DOK\274ADNIE\0"
+	"Enter PIN again\0"
+	"Repite el PIN\0"
+	"Wprowad\303 PIN ponownie\0"
+	"Enter PIN to unlock\0"
+	"Introduce el PIN para desbloquear\0"
+	"Wprowad\303 PIN, aby odblokowa\271\0"
+	"Enter USB bootloader mode\0"
+	"Entrar en modo bootloader USB\0"
+	"Wejd\303 w tryb bootloadera USB\0"
+	"Enter current PIN\0"
+	"Introduce el PIN actual\0"
+	"Wprowad\303 bie\305\267cy PIN\0"
+	"Enter new PIN\0"
+	"Introduce el PIN nuevo\0"
+	"Wprowad\303 nowy PIN\0"
+	"Essential system options\0"
+	"Opciones esenciales del sistema\0"
+	"Podstawowe opcje systemu\0"
+	"Exit CosmicOS and start OS\0"
+	"Salir de CosmicOS e iniciar Android\0"
+	"Wyjd\303 z CosmicOS i uruchom Android\0"
+	"FAILED\0"
+	"FALL\340\0"
+	"NIE UDA\274O SI\272\0"
+	"FASTBOOT MODE\0"
+	"MODO FASTBOOT\0"
+	"TRYB FASTBOOT\0"
+	"FULL\0"
+	"LLENO\0"
+	"PE\274NE\0"
+	"Failed to clear lock\0"
+	"No se pudo borrar el bloqueo\0"
+	"Nie uda\275o si\273 usun\267\271 blokady\0"
+	"Fastboot Mode\0"
+	"Modo Fastboot\0"
+	"Tryb Fastboot\0"
+	"Flash storage read-only\0"
+	"Almacenamiento flash solo lectura\0"
+	"Pami\273\271 flash tylko do odczytu\0"
+	"Flash store unavailable\0"
+	"Almac\202n flash no disponible\0"
+	"Pami\273\271 flash niedost\273pna\0"
+	"GAME OVER\0"
+	"FIN DEL JUEGO\0"
+	"KONIEC GRY\0"
+	"HAPTIC MOTOR\0"
+	"MOTOR H\265PTICO\0"
+	"SILNIK WIBRACJI\0"
+	"HARDWARE\0"
+	"SPRZ\272T\0"
+	"HARDWARE & PLATFORM\0"
+	"HARDWARE Y PLATAFORMA\0"
+	"SPRZ\272T I PLATFORMA\0"
+	"HEADER HEX DUMP (FIRST 128 BYTES)\0"
+	"VOLCADO HEX DE CABECERA (128 BYTES)\0"
+	"ZRZUT HEX NAG\274\340WKA (128 BAJT\340W)\0"
+	"Hold POWER 10s if hardware stalls\0"
+	"Mant\202n POWER 10s si se bloquea\0"
+	"Przytrzymaj POWER 10s, je\301li system si\273 zawiesi\0"
+	"INSPECT\0"
+	"INSPECCIONAR\0"
+	"SPRAWD\302\0"
+	"Info\0"
+	"Inputs did not match\0"
+	"Las entradas no coinciden\0"
+	"Wprowadzone dane si\273 nie zgadzaj\267\0"
+	"Interface language\0"
+	"Idioma de la interfaz\0"
+	"J\273zyk interfejsu\0"
+	"LANGUAGE\0"
+	"IDIOMA\0"
+	"J\272ZYK\0"
+	"LAP\0"
+	"VUELTA\0"
+	"OKR\266\304ENIE\0"
+	"LATEST\0"
+	"\340LTIMO\0"
+	"NAJNOWSZE\0"
+	"LOCK ACTIVE\0"
+	"BLOQUEO ACTIVO\0"
+	"BLOKADA AKTYWNA\0"
+	"LOCK ENABLED\0"
+	"BLOQUEO ACTIVADO\0"
+	"BLOKADA W\274\266CZONA\0"
+	"LOCK REMOVED\0"
+	"BLOQUEO ELIMINADO\0"
+	"BLOKADA USUNI\272TA\0"
+	"LOCK TYPE\0"
+	"TIPO DE BLOQUEO\0"
+	"TYP BLOKADY\0"
+	"LOCK UNREADABLE\0"
+	"BLOQUEO ILEGIBLE\0"
+	"BLOKADA NIEODCZYTANA\0"
+	"LOCKED\0"
+	"BLOQUEADO\0"
+	"ZABLOKOWANE\0"
+	"LOGS\0"
+	"REGISTROS\0"
+	"LOGI\0"
+	"Local offset from UTC\0"
+	"Desfase local respecto a UTC\0"
+	"Lokalne przesuni\273cie od UTC\0"
+	"Lock\0"
+	"Bloqueo\0"
+	"Blokada\0"
+	"Logs\0"
+	"Registros\0"
+	"Logi\0"
+	"MCU ANSWERED\0"
+	"MCU RESPONDI\340\0"
+	"MCU ODPOWIEDZIA\274\0"
+	"MCU NOT READY\0"
+	"MCU NO LISTA\0"
+	"MCU NIE GOTOWY\0"
+	"MCU RUNNING\0"
+	"MCU EN EJECUCI\340N\0"
+	"MCU DZIA\274A\0"
+	"MEMORY\0"
+	"MEMORIA\0"
+	"PAMI\272\270\0"
+	"MENU LOCK\0"
+	"BLOQUEO DEL MEN\351\0"
+	"BLOKADA MENU\0"
+	"NEW\0"
+	"NUEVO\0"
+	"NOWE\0"
+	"NEW LOCK\0"
+	"NUEVO BLOQUEO\0"
+	"NOWA BLOKADA\0"
+	"NO ANSWER YET\0"
+	"A\351N SIN RESPUESTA\0"
+	"BRAK ODPOWIEDZI\0"
+	"NO MOVES\0"
+	"SIN MOVIMIENTOS\0"
+	"BRAK RUCH\340W\0"
+	"NO VALID ID\0"
+	"SIN ID V\265LIDO\0"
+	"BRAK PRAWID\274OWEGO ID\0"
+	"NOT SAVED\0"
+	"NO GUARDADO\0"
+	"NIE ZAPISANO\0"
+	"Nebula Blue\0"
+	"No boot lock configured\0"
+	"Sin bloqueo de arranque configurado\0"
+	"Brak skonfigurowanej blokady startu\0"
+	"Nothing was changed\0"
+	"No se cambi\242 nada\0"
+	"Nic nie zmieniono\0"
+	"OFF\0"
+	"APAGADO\0"
+	"WY\274.\0"
+	"OFFLINE\0"
+	"SIN CONEXI\340N\0"
+	"OK\0"
+	"ON\0"
+	"ENCENDIDO\0"
+	"W\274.\0"
+	"PAGE DOWN\0"
+	"P\265GINA SIG.\0"
+	"STRONA W D\340\274\0"
+	"PAGE UP\0"
+	"P\265GINA ANT.\0"
+	"STRONA W G\340R\272\0"
+	"PAINT STUDIO\0"
+	"ESTUDIO DE PINTURA\0"
+	"STUDIO MALOWANIA\0"
+	"PATTERN\0"
+	"PATR\340N\0"
+	"WZ\340R\0"
+	"PIN\0"
+	"PIN CODE\0"
+	"C\340DIGO PIN\0"
+	"KOD PIN\0"
+	"PLAY AGAIN\0"
+	"JUGAR DE NUEVO\0"
+	"ZAGRAJ PONOWNIE\0"
+	"PMIC SENSORS\0"
+	"SENSORES PMIC\0"
+	"CZUJNIKI PMIC\0"
+	"POWER & BATTERY\0"
+	"ENERG\326A Y BATER\326A\0"
+	"ZASILANIE I BATERIA\0"
+	"POWER OFF\0"
+	"APAGAR\0"
+	"WY\274\266CZ\0"
+	"POWER with nothing entered: cancel\0"
+	"POWER sin nada introducido: cancelar\0"
+	"POWER bez wprowadzonych danych: anuluj\0"
+	"POWERED ON\0"
+	"W\274\266CZONE\0"
+	"POWERING OFF...\0"
+	"APAGANDO...\0"
+	"WY\274\266CZANIE...\0"
+	"PRELOADER\0"
+	"Paint\0"
+	"Pintura\0"
+	"Malowanie\0"
+	"Partition read unavailable\0"
+	"Lectura de partici\242n no disponible\0"
+	"Odczyt partycji niedost\273pny\0"
+	"Power\0"
+	"Energ\241a\0"
+	"Zasilanie\0"
+	"Power Off\0"
+	"Apagar\0"
+	"Wy\275\267cz\0"
+	"Quantum Violet\0"
+	"READY\0"
+	"LISTO\0"
+	"GOTOWE\0"
+	"REMOVE PASSWORD\0"
+	"QUITAR CLAVE\0"
+	"USU\276 HAS\274O\0"
+	"RESET\0"
+	"REINICIAR\0"
+	"RESETUJ\0"
+	"RESULT: CONNSYS ANSWERS\0"
+	"RESULTADO: CONNSYS RESPONDE\0"
+	"WYNIK: CONNSYS ODPOWIADA\0"
+	"RESULT: FUNC_ON FAILED\0"
+	"RESULTADO: FUNC_ON FALL\340\0"
+	"WYNIK: FUNC_ON NIE UDA\274O SI\272\0"
+	"RESULT: MCU ANSWERED\0"
+	"RESULTADO: MCU RESPONDI\340\0"
+	"WYNIK: MCU ODPOWIEDZIA\274\0"
+	"RESULT: MCU NOT READY\0"
+	"RESULTADO: MCU NO LISTA\0"
+	"WYNIK: MCU NIE GOTOWY\0"
+	"RESULT: MCU RUNNING\0"
+	"RESULTADO: MCU EN EJECUCI\340N\0"
+	"WYNIK: MCU DZIA\274A\0"
+	"RESULT: NO ANSWER YET\0"
+	"RESULTADO: A\351N SIN RESPUESTA\0"
+	"WYNIK: BRAK ODPOWIEDZI\0"
+	"RESULT: NO VALID ID\0"
+	"RESULTADO: SIN ID V\265LIDO\0"
+	"WYNIK: BRAK PRAWID\274OWEGO ID\0"
+	"RESULT: WI-FI CORE POWERED ON\0"
+	"RESULTADO: N\351CLEO WIFI ENCENDIDO\0"
+	"WYNIK: RDZE\276 WI-FI W\274\266CZONY\0"
+	"RTC CLOCK\0"
+	"RELOJ RTC\0"
+	"ZEGAR RTC\0"
+	"RTC OFFLINE\0"
+	"RTC SIN CONEXI\340N\0"
+	"RTC runs on UTC - select local offset\0"
+	"RTC en UTC: elige el desfase local\0"
+	"RTC dzia\275a na UTC - wybierz lokalne przesuni\273cie\0"
+	"RUNNING...\0"
+	"EJECUTANDO...\0"
+	"DZIA\274A...\0"
+	"RUNTIME & SECURITY\0"
+	"EJECUCI\340N Y SEGURIDAD\0"
+	"DZIA\274ANIE I BEZPIECZE\276STWO\0"
+	"Ready for fastboot commands\0"
+	"Listo para comandos fastboot\0"
+	"Gotowy na polecenia fastboot\0"
+	"Reboot Device\0"
+	"Reiniciar dispositivo\0"
+	"Uruchom urz\267dzenie ponownie\0"
+	"Recovery Mode\0"
+	"Modo Recovery\0"
+	"Tryb Recovery\0"
+	"Restart system cleanly\0"
+	"Reinicia el sistema limpiamente\0"
+	"Uruchom system ponownie\0"
+	"SCREEN BRIGHTNESS\0"
+	"BRILLO DE PANTALLA\0"
+	"JASNO\300\270 EKRANU\0"
+	"SECURITY\0"
+	"SEGURIDAD\0"
+	"BEZPIECZE\276STWO\0"
+	"SERIAL\0"
+	"SERIE\0"
+	"NUMER SERYJNY\0"
+	"SET PASSWORD\0"
+	"ESTABLECER CLAVE\0"
+	"USTAW HAS\274O\0"
+	"SETTINGS\0"
+	"AJUSTES\0"
+	"USTAWIENIA\0"
+	"SIZE\0"
+	"TAMA\245O\0"
+	"ROZMIAR\0"
+	"SLOT A\0"
+	"RANURA A\0"
+	"SLOT B\0"
+	"RANURA B\0"
+	"SOC / REV\0"
+	"START\0"
+	"INICIAR\0"
+	"STOP\0"
+	"PARAR\0"
+	"STOPWATCH\0"
+	"CRON\340METRO\0"
+	"STOPER\0"
+	"STORAGE\0"
+	"ALMACENAMIENTO\0"
+	"SUCCESS\0"
+	"\220XITO\0"
+	"SUKCES\0"
+	"SYSTEM\0"
+	"SISTEMA\0"
+	"SYSTEM INFO\0"
+	"INFO DEL SISTEMA\0"
+	"INFO O SYSTEMIE\0"
+	"Select active A/B boot slot\0"
+	"Elige la ranura de arranque A/B\0"
+	"Wybierz aktywny slot startowy A/B\0"
+	"Session mode (flash read-only)\0"
+	"Modo sesi\242n (flash solo lectura)\0"
+	"Tryb sesji (flash tylko do odczytu)\0"
+	"Settings\0"
+	"Ajustes\0"
+	"Ustawienia\0"
+	"Settings persist across reboots\0"
+	"Ajustes persistentes entre reinicios\0"
+	"Ustawienia s\267 zapisywane mi\273dzy restartami\0"
+	"Show sensor line on boot menu\0"
+	"Muestra l\241nea de sensores al inicio\0"
+	"Poka\305 lini\273 czujnik\242w w menu startowym\0"
+	"Shut down hardware now\0"
+	"Apaga el hardware ahora\0"
+	"Wy\275\267cz sprz\273t teraz\0"
+	"Solar Flare\0"
+	"Start Android normally\0"
+	"Inicia Android normalmente\0"
+	"Uruchom Androida normalnie\0"
+	"Storage\0"
+	"Memoria\0"
+	"Pami\273\271\0"
+	"System recovery & tools\0"
+	"Recuperaci\242n y herramientas\0"
+	"Recovery systemu i narz\273dzia\0"
+	"TAP AGAIN\0"
+	"TOCA OTRA VEZ\0"
+	"DOTKNIJ PONOWNIE\0"
+	"TEST HAPTIC MOTOR\0"
+	"PROBAR MOTOR H\265PTICO\0"
+	"TEST WIBRACJI\0"
+	"TIME ZONE\0"
+	"ZONA HORARIA\0"
+	"STREFA CZASOWA\0"
+	"TIMEOUT\0"
+	"TIEMPO AGOTADO\0"
+	"KONIEC CZASU\0"
+	"TOO MANY ATTEMPTS\0"
+	"DEMASIADOS INTENTOS\0"
+	"ZBYT WIELE PR\340B\0"
+	"TOO MANY TRIES\0"
+	"TOP BAR OFFSET\0"
+	"MARGEN DE BARRA SUPERIOR\0"
+	"PRZESUNI\272CIE G\340RNEGO PASA\0"
+	"TOUCH\0"
+	"T\265CTIL\0"
+	"DOTYK\0"
+	"TOUCH IC\0"
+	"CHIP T\265CTIL\0"
+	"UK\274AD DOTYKU\0"
+	"TRANSFERRING\0"
+	"TRANSFIRIENDO\0"
+	"PRZESY\274ANIE\0"
+	"Tap NEW to restart\0"
+	"Toca NUEVO para reiniciar\0"
+	"Dotknij NOWE, aby ponownie uruchomi\271\0"
+	"Tap a zone to apply\0"
+	"Toca una zona para aplicar\0"
+	"Dotknij strefy, aby zastosowa\271\0"
+	"Tap card twice or use VOL / POWER\0"
+	"Toca la tarjeta dos veces o usa VOL / POWER\0"
+	"Dotknij karty dwa razy lub u\305yj VOL / POWER\0"
+	"Tap twice to confirm action\0"
+	"Toca dos veces para confirmar\0"
+	"Dotknij dwa razy, aby potwierdzi\271\0"
+	"Time Zone\0"
+	"Zona horaria\0"
+	"Strefa czasowa\0"
+	"Too short\0"
+	"Demasiado corto\0"
+	"Za kr\242tki\0"
+	"UNAVAILABLE\0"
+	"NO DISPONIBLE\0"
+	"NIEDOST\272PNE\0"
+	"UNLOCKED\0"
+	"DESBLOQUEADO\0"
+	"ODBLOKOWANE\0"
+	"UP\0"
+	"ARRIBA\0"
+	"G\340RA\0"
+	"UPTIME\0"
+	"TIEMPO ACTIVO\0"
+	"CZAS DZIA\274ANIA\0"
+	"USB FASTBOOT\0"
+	"FASTBOOT USB\0"
+	"USB HOST CONNECTED\0"
+	"HOST USB CONECTADO\0"
+	"HOST USB PO\274\266CZONY\0"
+	"USB flashing & bootloader\0"
+	"Flasheo USB y bootloader\0"
+	"Flashowanie USB i bootloader\0"
+	"Unknown\0"
+	"Desconocido\0"
+	"Nieznany\0"
+	"VERIFY\0"
+	"VERIFICAR\0"
+	"WERYFIKUJ\0"
+	"VOL+/- move    POWER confirm\0"
+	"VOL+/- mover    POWER confirmar\0"
+	"VOL+/- ruch    POWER potwierd\303\0"
+	"WAITING FOR USB CABLE\0"
+	"ESPERANDO CABLE USB\0"
+	"OCZEKIWANIE NA KABEL USB\0"
+	"WALLPAPER & ACCENT THEME\0"
+	"FONDO Y TEMA DE ACENTO\0"
+	"TAPETA I MOTYW AKCENTU\0"
+	"WALLS\0"
+	"PAREDES\0"
+	"\300CIANY\0"
+	"WI-FI CONSYS\0"
+	"WIFI CORE ON\0"
+	"N\351CLEO WIFI ENCENDIDO\0"
+	"RDZE\276 WIFI W\274\266CZONY\0"
+	"WRAP\0"
+	"REBOTE\0"
+	"ODBICIA\0"
+	"YOU WIN\0"
+	"\255GANASTE!\0"
+	"WYGRA\274E\300!\0"
+	"Auto-booting Fastboot in\0"
+	"Arrancando en Fastboot en\0"
+	"Uruchamianie Fastboot za\0"
+	"Boot Vibration\0"
+	"Vibraci\242n de arranque\0"
+	"Wibracja przy starcie\0"
+	"Boot Vibration Level\0"
+	"Nivel de vibraci\242n\0"
+	"Poziom wibracji\0"
+	"Boot Vibration Time\0"
+	"Duraci\242n de vibraci\242n\0"
+	"Czas wibracji\0"
+	"FLASHLIGHT\0"
+	"LINTERNA\0"
+	"LATARKA\0"
+	"FLASHLIGHT POWER\0"
+	"POTENCIA DE LINTERNA\0"
+	"MOC LATARKI\0"
+	"OFF - tap to turn on\0"
+	"APAGADO - toca para encender\0"
+	"WY\274. - dotknij aby wl\275\267czy\271\0"
+	"ON - tap to turn off\0"
+	"ENCENDIDO - toca para apagar\0"
+	"W\275\267cz. - dotknij aby wy\275\267czy\271\0"
+	"Requires Haptic Motor on\0"
+	"Requiere el motor h\240ptico activo\0"
+	"Wymaga silnika wibracji\0"
+	"Vibrate on power-on (stock)\0"
+	"Vibrar al encender (stock)\0"
+	"Wibracja przy starcie (stock)\0";
+
+static const struct nova_tr_entry g_tr_table[] = {
+	{1, 26, 52}, /* 12-hour AM/PM or 24-hour */
+	{96, 104, 113}, /* 24 HOUR */
+	{124, 131, 138}, /* ACTIVE */
+	{146, 163, 184}, /* ACTIVITY CONSOLE */
+	{203, 131, 138}, /* ALIVE */
+	{209, 216, 223}, /* Active */
+	{231, 257, 278}, /* Active A/B boot partition */
+	{308, 356, 401}, /* Applied immediately and persists across reboots */
+	{446, 464, 483}, /* At least 4 digits */
+	{516, 532, 557}, /* Auto-Boot Timer */
+	{10281, 10306, 10332}, /* Auto-booting Fastboot in */
+	{573, 596, 631}, /* Auto-booting System in */
+	{661, 666, 673}, /* BACK */
+	{680, 688, 696}, /* BATTERY */
+	{704, 711, 719}, /* BLOCKS */
+	{725, 737, 758}, /* BOOT LOADER */
+	{769, 779, 801}, /* BOOT LOGS */
+	{813, 823, 842}, /* BOOT SLOT */
+	{856, 883, 914}, /* Boot Android automatically */
+	{948, 970, 990}, /* Boot Android recovery */
+	{1016, 1032, 1057}, /* Boot Touch Diag */
+	{10357, 10372, 10394}, /* Boot Vibration */
+	{10416, 10437, 10456}, /* Boot Vibration Level */
+	{10472, 10492, 10514}, /* Boot Vibration Time */
+	{1089, 1116, 1151}, /* Boot menu is now protected */
+	{1186, 1212, 1250}, /* Boot menu is now unlocked */
+	{1287, 1303, 1320}, /* Boot to Android */
+	{1337, 1352, 1369}, /* Boot to System */
+	{1384, 1395, 1407}, /* CALCULATOR */
+	{1418, 1425, 1434}, /* CANCEL */
+	{1441, 1457, 1471}, /* CHANGE PASSWORD */
+	{1483, 1492, 1501}, /* CHARGING */
+	{1519, 1525, 1533}, /* CLEAR */
+	{1541, 1554, 1568}, /* CLEAR CANVAS */
+	{1583, 1589, 1595}, /* CLOCK */
+	{1601, 1610, 1621}, /* COMPLETE */
+	{1632, 1640, 1650}, /* CONFIRM */
+	{1660, 1670, 1680}, /* CONNECTED */
+	{1690, 1704, 1719}, /* CONNSYS ALIVE */
+	{1735, 1752, 1767}, /* CONNSYS BRING-UP */
+	{1788, 1800, 1800}, /* CONNSYS MCU */
+	{1812, 0, 1817}, /* Calc */
+	{1822, 1853, 1888}, /* Changes persist across reboots */
+	{1922, 1965, 2012}, /* Choose the language for all CosmicLK menus */
+	{2055, 2076, 2106}, /* Choose unlock method */
+	{2134, 2140, 2146}, /* Clock */
+	{2152, 2165, 2182}, /* Clock Format */
+	{2196, 2220, 2246}, /* Connect at least 4 dots */
+	{2274, 2302, 2336}, /* Connect phone to PC via USB */
+	{2368, 2391, 2418}, /* Continuing unprotected */
+	{2444, 2471, 2500}, /* Could not change boot slot */
+	{2550, 2557, 2569}, /* DEVICE */
+	{2580, 2597, 2619}, /* DEVICE TELEMETRY */
+	{2641, 2653, 2665}, /* DIAGNOSTICS */
+	{2677, 2686, 2698}, /* DISABLED */
+	{2708, 2720, 2732}, /* DISCHARGING */
+	{2745, 2758, 2771}, /* DISCONNECTED */
+	{2782, 2790, 2799}, /* DISPLAY */
+	{2805, 2810, 2816}, /* DOWN */
+	{2825, 2842, 2857}, /* Dot already used */
+	{2874, 2895, 2919}, /* Draw current pattern */
+	{2940, 2957, 2980}, /* Draw new pattern */
+	{2998, 3017, 3034}, /* Draw pattern again */
+	{3056, 3079, 3113}, /* Draw pattern to unlock */
+	{3142, 0, 3148}, /* ERROR */
+	{3153, 3159, 3166}, /* EXACT */
+	{3176, 3192, 3206}, /* Enter PIN again */
+	{3228, 3248, 3282}, /* Enter PIN to unlock */
+	{3311, 3337, 3367}, /* Enter USB bootloader mode */
+	{3396, 3414, 3438}, /* Enter current PIN */
+	{3459, 3473, 3496}, /* Enter new PIN */
+	{3514, 3539, 3571}, /* Essential system options */
+	{3596, 3623, 3659}, /* Exit CosmicOS and start OS */
+	{3694, 3701, 3707}, /* FAILED */
+	{3721, 3735, 3749}, /* FASTBOOT MODE */
+	{10528, 10539, 10548}, /* FLASHLIGHT */
+	{10556, 10573, 10594}, /* FLASHLIGHT POWER */
+	{3763, 3768, 3774}, /* FULL */
+	{3780, 3801, 3830}, /* Failed to clear lock */
+	{3859, 3873, 3887}, /* Fastboot Mode */
+	{3901, 3925, 3959}, /* Flash storage read-only */
+	{3989, 4013, 4041}, /* Flash store unavailable */
+	{4066, 4076, 4090}, /* GAME OVER */
+	{4101, 4114, 4128}, /* HAPTIC MOTOR */
+	{4144, 0, 4153}, /* HARDWARE */
+	{4160, 4180, 4202}, /* HARDWARE & PLATFORM */
+	{4221, 4255, 4291}, /* HEADER HEX DUMP (FIRST 128 BYTES) */
+	{4323, 4357, 4388}, /* Hold POWER 10s if hardware stalls */
+	{4436, 4444, 4457}, /* INSPECT */
+	{4470, 4491, 4517}, /* Inputs did not match */
+	{4551, 4570, 4592}, /* Interface language */
+	{4609, 4618, 4625}, /* LANGUAGE */
+	{4631, 4635, 4642}, /* LAP */
+	{4652, 4659, 4666}, /* LATEST */
+	{4676, 4688, 4703}, /* LOCK ACTIVE */
+	{4719, 4732, 4749}, /* LOCK ENABLED */
+	{4766, 4779, 4797}, /* LOCK REMOVED */
+	{4814, 4824, 4840}, /* LOCK TYPE */
+	{4852, 4868, 4885}, /* LOCK UNREADABLE */
+	{4906, 4913, 4923}, /* LOCKED */
+	{4935, 4940, 4950}, /* LOGS */
+	{4955, 4977, 5006}, /* Local offset from UTC */
+	{5034, 5039, 5047}, /* Lock */
+	{5055, 5060, 5070}, /* Logs */
+	{5075, 5088, 5102}, /* MCU ANSWERED */
+	{5119, 5133, 5146}, /* MCU NOT READY */
+	{5161, 5173, 5190}, /* MCU RUNNING */
+	{5201, 5208, 5216}, /* MEMORY */
+	{5223, 5233, 5250}, /* MENU LOCK */
+	{5263, 5267, 5273}, /* NEW */
+	{5278, 5287, 5301}, /* NEW LOCK */
+	{5314, 5328, 5346}, /* NO ANSWER YET */
+	{5362, 5371, 5387}, /* NO MOVES */
+	{5399, 5411, 5425}, /* NO VALID ID */
+	{5446, 5456, 5468}, /* NOT SAVED */
+	{5493, 5517, 5553}, /* No boot lock configured */
+	{5589, 5609, 5627}, /* Nothing was changed */
+	{5645, 5649, 5657}, /* OFF */
+	{10606, 10627, 10656}, /* OFF - tap to turn on */
+	{5662, 5670, 0}, /* OFFLINE */
+	{5686, 5689, 5699}, /* ON */
+	{10684, 10705, 10734}, /* ON - tap to turn off */
+	{5703, 5713, 5725}, /* PAGE DOWN */
+	{5738, 5746, 5758}, /* PAGE UP */
+	{5772, 5785, 5804}, /* PAINT STUDIO */
+	{5821, 5829, 5836}, /* PATTERN */
+	{5845, 5854, 5865}, /* PIN CODE */
+	{5873, 5884, 5899}, /* PLAY AGAIN */
+	{5915, 5928, 5942}, /* PMIC SENSORS */
+	{5956, 5972, 5990}, /* POWER & BATTERY */
+	{6010, 6020, 6027}, /* POWER OFF */
+	{6034, 6069, 6106}, /* POWER with nothing entered: cancel */
+	{6145, 5689, 6156}, /* POWERED ON */
+	{6165, 6181, 6193}, /* POWERING OFF... */
+	{6217, 6223, 6231}, /* Paint */
+	{6241, 6268, 6303}, /* Partition read unavailable */
+	{6331, 6337, 6345}, /* Power */
+	{6355, 6365, 6372}, /* Power Off */
+	{6394, 6400, 6406}, /* READY */
+	{6413, 6429, 6442}, /* REMOVE PASSWORD */
+	{6453, 6459, 6469}, /* RESET */
+	{6477, 6501, 6529}, /* RESULT: CONNSYS ANSWERS */
+	{6554, 6577, 6602}, /* RESULT: FUNC_ON FAILED */
+	{6631, 6652, 6677}, /* RESULT: MCU ANSWERED */
+	{6701, 6723, 6747}, /* RESULT: MCU NOT READY */
+	{6769, 6789, 6817}, /* RESULT: MCU RUNNING */
+	{6835, 6857, 6886}, /* RESULT: NO ANSWER YET */
+	{6909, 6929, 6954}, /* RESULT: NO VALID ID */
+	{6982, 7012, 7045}, /* RESULT: WI-FI CORE POWERED ON */
+	{7073, 7083, 7093}, /* RTC CLOCK */
+	{7103, 7115, 0}, /* RTC OFFLINE */
+	{7132, 7170, 7205}, /* RTC runs on UTC - select local offset */
+	{7254, 7265, 7279}, /* RUNNING... */
+	{7289, 7308, 7330}, /* RUNTIME & SECURITY */
+	{7357, 7385, 7414}, /* Ready for fastboot commands */
+	{7443, 7457, 7479}, /* Reboot Device */
+	{7507, 7521, 7535}, /* Recovery Mode */
+	{10764, 10789, 10822}, /* Requires Haptic Motor on */
+	{7549, 7572, 7604}, /* Restart system cleanly */
+	{7628, 7646, 7665}, /* SCREEN BRIGHTNESS */
+	{7680, 7689, 7699}, /* SECURITY */
+	{7714, 7721, 7727}, /* SERIAL */
+	{7741, 7754, 7771}, /* SET PASSWORD */
+	{7783, 7792, 7800}, /* SETTINGS */
+	{7811, 7816, 7823}, /* SIZE */
+	{7831, 7838, 0}, /* SLOT A */
+	{7847, 7854, 0}, /* SLOT B */
+	{7873, 7879, 0}, /* START */
+	{7887, 7892, 0}, /* STOP */
+	{7898, 7908, 7919}, /* STOPWATCH */
+	{7926, 7934, 5216}, /* STORAGE */
+	{7949, 7957, 7963}, /* SUCCESS */
+	{7970, 7977, 0}, /* SYSTEM */
+	{7985, 7997, 8014}, /* SYSTEM INFO */
+	{8030, 8058, 8090}, /* Select active A/B boot slot */
+	{8124, 8155, 8188}, /* Session mode (flash read-only) */
+	{8224, 8233, 8241}, /* Settings */
+	{8252, 8284, 8321}, /* Settings persist across reboots */
+	{8364, 8394, 8430}, /* Show sensor line on boot menu */
+	{8469, 8492, 8516}, /* Shut down hardware now */
+	{8548, 8571, 8598}, /* Start Android normally */
+	{8625, 8633, 8641}, /* Storage */
+	{8648, 8672, 8700}, /* System recovery & tools */
+	{8729, 8739, 8753}, /* TAP AGAIN */
+	{8770, 8788, 8809}, /* TEST HAPTIC MOTOR */
+	{8823, 8833, 8846}, /* TIME ZONE */
+	{8861, 8869, 8884}, /* TIMEOUT */
+	{8897, 8915, 8935}, /* TOO MANY ATTEMPTS */
+	{8951, 8915, 8935}, /* TOO MANY TRIES */
+	{8966, 8981, 9006}, /* TOP BAR OFFSET */
+	{9032, 9038, 9045}, /* TOUCH */
+	{9051, 9060, 9072}, /* TOUCH IC */
+	{9085, 9098, 9112}, /* TRANSFERRING */
+	{9124, 9143, 9169}, /* Tap NEW to restart */
+	{9206, 9226, 9253}, /* Tap a zone to apply */
+	{9284, 9318, 9362}, /* Tap card twice or use VOL / POWER */
+	{9406, 9434, 9464}, /* Tap twice to confirm action */
+	{9498, 9508, 9521}, /* Time Zone */
+	{9536, 9546, 9562}, /* Too short */
+	{9572, 9584, 9598}, /* UNAVAILABLE */
+	{9610, 9619, 9632}, /* UNLOCKED */
+	{9644, 9647, 9654}, /* UP */
+	{9659, 9666, 9680}, /* UPTIME */
+	{9695, 9708, 9708}, /* USB FASTBOOT */
+	{9721, 9740, 9759}, /* USB HOST CONNECTED */
+	{9778, 9804, 9829}, /* USB flashing & bootloader */
+	{9858, 9866, 9878}, /* Unknown */
+	{9887, 9894, 9904}, /* VERIFY */
+	{9914, 9943, 9975}, /* VOL+/- move    POWER confirm */
+	{10846, 10874, 10901}, /* Vibrate on power-on (stock) */
+	{10006, 10028, 10048}, /* WAITING FOR USB CABLE */
+	{10073, 10098, 10121}, /* WALLPAPER & ACCENT THEME */
+	{10144, 10150, 10158}, /* WALLS */
+	{10178, 10191, 10213}, /* WIFI CORE ON */
+	{10233, 10238, 10245}, /* WRAP */
+	{10253, 10261, 10271}, /* YOU WIN */
+};
+
+void gfx_set_language(int lang)
+{
+	if (lang < 0 || lang > 2)
+		lang = 0;
+	g_language = lang;
+	g_tr_last_en = 0;
+	g_tr_last_lang = -1;
+	g_tr_last_tr = 0;
+}
+
+int gfx_get_language(void)
+{
+	return g_language;
+}
+
+const char *nova_tr(const char *s)
+{
+	int lo = 0;
+	int hi = (int)(sizeof(g_tr_table) / sizeof(g_tr_table[0])) - 1;
+
+	if (!s || !g_language)
+		return s;
+	if (s == g_tr_last_en && g_language == g_tr_last_lang)
+		return g_tr_last_tr;
+	while (lo <= hi) {
+		int mid = (lo + hi) >> 1;
+		const char *key = g_tr_pool + g_tr_table[mid].en;
+		int c = strcmp(s, key);
+		if (c < 0) {
+			hi = mid - 1;
+		} else if (c > 0) {
+			lo = mid + 1;
+		} else {
+			u16 off = (g_language == 1) ? g_tr_table[mid].es :
+				g_tr_table[mid].pl;
+			g_tr_last_en = s;
+			g_tr_last_lang = g_language;
+			g_tr_last_tr = off ? (g_tr_pool + off) : s;
+			return g_tr_last_tr;
+		}
+	}
+	return s;
+}
 int gfx_text_width(int scale, const char *s)
 {
+	s = nova_tr(s);
 	if (!s || scale < 1)
 		return 0;
 	return (int)strlen(s) * 8 * scale;
 }
 
+static const unsigned char *nova_custom_glyph(unsigned char ch,
+					      unsigned char out[16])
+{
+	const unsigned char *font = video_font_data();
+	unsigned char base, kind;
+
+	if (!font)
+		return 0;
+	switch (ch) {
+	case 0xB5: base = 'A'; kind = 1; break; /* Á */
+	case 0xD6: base = 'I'; kind = 1; break; /* Í */
+	case 0xE0: base = 'O'; kind = 1; break; /* Ó */
+	case 0xE9: base = 'U'; kind = 1; break; /* Ú */
+	case 0xB8: base = 'C'; kind = 1; break; /* Ć */
+	case 0xB9: base = 'c'; kind = 1; break; /* ć */
+	case 0xBE: base = 'N'; kind = 1; break; /* Ń */
+	case 0xBF: base = 'n'; kind = 1; break; /* ń */
+	case 0xC0: base = 'S'; kind = 1; break; /* Ś */
+	case 0xC1: base = 's'; kind = 1; break; /* ś */
+	case 0xC2: base = 'Z'; kind = 1; break; /* Ź */
+	case 0xC3: base = 'z'; kind = 1; break; /* ź */
+	case 0xB6: base = 'A'; kind = 2; break; /* Ą */
+	case 0xB7: base = 'a'; kind = 2; break; /* ą */
+	case 0xBA: base = 'E'; kind = 2; break; /* Ę */
+	case 0xBB: base = 'e'; kind = 2; break; /* ę */
+	case 0xBC: base = 'L'; kind = 3; break; /* Ł */
+	case 0xBD: base = 'l'; kind = 3; break; /* ł */
+	case 0xC4: base = 'Z'; kind = 4; break; /* Ż */
+	case 0xC5: base = 'z'; kind = 4; break; /* ż */
+	case 0xB0:
+		memset(out, 0, 16);
+		out[1] = 0x18;
+		out[2] = 0x24;
+		out[3] = 0x24;
+		out[4] = 0x18;
+		return out;
+	default: return 0;
+	}
+	memcpy(out, font + (unsigned int)base * 16u, 16);
+	if (kind == 1) {
+		if (base >= 'a') {
+			out[3] |= 0x0C; out[4] |= 0x18;
+		} else {
+			out[0] |= 0x0C; out[1] |= 0x18;
+		}
+	} else if (kind == 2) {
+		out[13] |= 0x10; out[14] |= 0x30; out[15] |= 0x20;
+	} else if (kind == 3) {
+		out[7] |= 0x0E; out[8] |= 0x1C;
+	} else {
+		if (base >= 'a') {
+			out[3] |= 0x18; out[4] |= 0x18;
+		} else {
+			out[0] |= 0x18; out[1] |= 0x18;
+		}
+	}
+	return out;
+}
+
 static void draw_glyph32(int x, int y, int scale, u32 fg, unsigned char ch)
 {
 	const unsigned char *font = video_font_data();
+	unsigned char custom[16];
 	const unsigned char *glyph;
 	int row, col, dy, dx;
 	u32 fg32 = 0xFF000000u | (fg & 0x00FFFFFFu);
@@ -1184,7 +2410,9 @@ static void draw_glyph32(int x, int y, int scale, u32 fg, unsigned char ch)
 	    x + 8 * scale <= 0 || y + 16 * scale <= 0)
 		return;
 
-	glyph = font + (unsigned int)ch * 16u;
+	glyph = nova_custom_glyph(ch, custom);
+	if (!glyph)
+		glyph = font + (unsigned int)ch * 16u;
 	for (row = 0; row < 16; row++) {
 		unsigned char bits = glyph[row];
 		if (!bits)
@@ -1194,7 +2422,8 @@ static void draw_glyph32(int x, int y, int scale, u32 fg, unsigned char ch)
 			int py = y + row * scale + dy;
 			u32 *dst;
 
-			if (py < 0 || py >= g_h)
+			if (py < g_clip_y0 || py >= g_clip_y1 ||
+			    py < 0 || py >= g_h)
 				continue;
 			if (py < gy0) gy0 = py;
 			if (py + 1 > gy1) gy1 = py + 1;
@@ -1223,7 +2452,7 @@ static void draw_glyph32(int x, int y, int scale, u32 fg, unsigned char ch)
 		gfx_mark_dirty(gy0, gy1);
 }
 
-void gfx_draw_text(int x, int y, int scale, u32 fg, const char *s)
+static void gfx_draw_text_raw(int x, int y, int scale, u32 fg, const char *s)
 {
 	int i;
 
@@ -1237,6 +2466,11 @@ void gfx_draw_text(int x, int y, int scale, u32 fg, const char *s)
 
 	for (i = 0; s[i]; i++)
 		draw_glyph32(x + i * 8 * scale, y, scale, fg, (unsigned char)s[i]);
+}
+
+void gfx_draw_text(int x, int y, int scale, u32 fg, const char *s)
+{
+	gfx_draw_text_raw(x, y, scale, fg, nova_tr(s));
 }
 
 void gfx_draw_text_shadow(int x, int y, int scale, u32 fg, const char *s)
@@ -1263,6 +2497,7 @@ void gfx_draw_text_clip(int x, int y, int max_w, int scale, u32 fg, const char *
 	int cw = 8 * scale;
 	int max_ch, len;
 
+	s = nova_tr(s);
 	if (!s || scale < 1 || max_w < cw)
 		return;
 	max_ch = max_w / cw;
@@ -1283,6 +2518,66 @@ void gfx_draw_text_clip(int x, int y, int max_w, int scale, u32 fg, const char *
 		buf[max_ch] = '\0';
 	}
 	gfx_draw_text(x, y, scale, fg, buf);
+}
+
+static const char *gfx_text_fit_prepare(const char *s, int max_w, int *scale,
+					char *buf, int bufsz)
+{
+	int len, max_ch;
+
+	s = nova_tr(s);
+	if (!s || *scale < 1 || max_w <= 0)
+		return NULL;
+	len = (int)strlen(s);
+	while (*scale > 1 && len * 8 * (*scale) > max_w)
+		(*scale)--;
+	max_ch = max_w / (8 * (*scale));
+	if (max_ch >= bufsz)
+		max_ch = bufsz - 1;
+	if (len <= max_ch)
+		return s;
+	if (max_ch <= 0)
+		return NULL;
+	if (max_ch <= 2) {
+		memcpy(buf, s, (size_t)max_ch);
+		buf[max_ch] = '\0';
+	} else {
+		memcpy(buf, s, (size_t)(max_ch - 2));
+		buf[max_ch - 2] = '.';
+		buf[max_ch - 1] = '.';
+		buf[max_ch] = '\0';
+	}
+	return buf;
+}
+
+void gfx_draw_text_fit_center(int cx, int y, int max_w, int scale, u32 fg,
+			      int shadow, const char *s)
+{
+	char buf[96];
+	const char *out;
+	int x, off;
+
+	out = gfx_text_fit_prepare(s, max_w, &scale, buf, (int)sizeof(buf));
+	if (!out)
+		return;
+	x = cx - (int)strlen(out) * 8 * scale / 2;
+	if (shadow) {
+		off = scale >= 3 ? 2 : 1;
+		gfx_draw_text_raw(x + off, y + off, scale, 0x050810, out);
+	}
+	gfx_draw_text_raw(x, y, scale, fg, out);
+}
+
+void gfx_draw_text_fit_left(int x, int cy, int max_w, int scale, u32 fg,
+			    const char *s)
+{
+	char buf[96];
+	const char *out;
+
+	out = gfx_text_fit_prepare(s, max_w, &scale, buf, (int)sizeof(buf));
+	if (!out)
+		return;
+	gfx_draw_text_raw(x, cy - 8 * scale, scale, fg, out);
 }
 
 void gfx_draw_card(const struct nova_rect *r, int radius, int selected, int pressed)
@@ -1737,20 +3032,53 @@ void nova_fmt_tz(char *buf, int len, int off_min)
 	snprintf(buf, len, "UTC%c%02d:%02d", sign, a / 60, a % 60);
 }
 
-void gfx_draw_status_bar(const char *title, int touch_ok)
+static int g_status_bar_offset = -1;
+
+int gfx_status_bar_offset(void)
+{
+	struct novalk_prefs p;
+
+	if (g_status_bar_offset < 0) {
+		lockstore_get_prefs(&p);
+		if (p.status_bar_offset > 100)
+			p.status_bar_offset = 100;
+		g_status_bar_offset = (int)p.status_bar_offset;
+	}
+	return g_status_bar_offset;
+}
+
+void gfx_set_status_bar_offset(int off)
+{
+	if (off < 0)
+		off = 0;
+	if (off > 100)
+		off = 100;
+	g_status_bar_offset = off;
+}
+
+int gfx_status_bar_h(void)
+{
+	return NOVA_STATUS_BAR_BASE_H + gfx_status_bar_offset();
+}
+
+void gfx_draw_status_bar_ex(const char *title, int touch_ok, const char *clk_override)
 {
 	const struct nova_theme *t = gfx_theme();
 	struct rtc_time tm;
-	char clk[16];
+	char clk[24];
 	char bat[16];
 	int mv, pct, chg;
 	int bx, by, bw, bh, fill_w;
+	int off = gfx_status_bar_offset();
+	int bar_h = NOVA_STATUS_BAR_BASE_H + off;
 	u32 bat_col;
 
-	gfx_fill_rect(0, 0, g_w, NOVA_STATUS_BAR_H, t->bar_bg);
-	gfx_fill_rect(0, NOVA_STATUS_BAR_H - 1, g_w, 1, t->border);
+	gfx_fill_rect(0, 0, g_w, bar_h, t->bar_bg);
+	gfx_fill_rect(0, bar_h - 1, g_w, 1, t->border);
 
-	if (nova_time_local(&tm)) {
+	if (clk_override) {
+		snprintf(clk, sizeof(clk), "%s", clk_override);
+	} else if (nova_time_local(&tm)) {
 		nova_fmt_clock(clk, sizeof(clk), &tm, 0);
 	} else {
 		u32 up = nova_uptime_s();
@@ -1758,13 +3086,14 @@ void gfx_draw_status_bar(const char *title, int touch_ok)
 			 (unsigned)((up / 3600u) % 100u),
 			 (unsigned)((up / 60u) % 60u));
 	}
-	gfx_draw_text(24, 16, 2, t->text, clk);
+	gfx_draw_text(24, 16 + off, 2, t->text, clk);
 
 	if (lockstore_enabled())
-		gfx_fill_circle(24 + gfx_text_width(2, clk) + 18, 32, 6, t->ok);
+		gfx_fill_circle(24 + gfx_text_width(2, clk) + 18, 32 + off, 6, t->ok);
 
-	if (title)
-		gfx_draw_text_center(g_w / 2, 16, 2, t->text_dim, title);
+	if (title) {
+		gfx_draw_text_center(g_w / 2, 16 + off, 2, t->text_dim, title);
+	}
 
 	mv = get_bat_volt(1);
 	pct = nova_battery_percent(mv);
@@ -1773,7 +3102,7 @@ void gfx_draw_status_bar(const char *title, int touch_ok)
 	bw = 44;
 	bh = 22;
 	bx = g_w - 24 - bw - 4;
-	by = (NOVA_STATUS_BAR_H - bh) / 2;
+	by = off + (NOVA_STATUS_BAR_BASE_H - bh) / 2;
 
 	if (pct < 0)
 		pct = 50;
@@ -1788,16 +3117,21 @@ void gfx_draw_status_bar(const char *title, int touch_ok)
 		gfx_fill_rrect(bx + 4, by + 4, fill_w, bh - 8, 2, bat_col);
 
 	snprintf(bat, sizeof(bat), "%d%%%s", pct, chg ? "+" : "");
-	gfx_draw_text_right(bx - 12, 16, 2, chg ? t->ok : t->text, bat);
+	gfx_draw_text_right(bx - 12, 16 + off, 2, chg ? t->ok : t->text, bat);
 
 	if (touch_ok)
-		gfx_fill_circle(bx - 12 - gfx_text_width(2, bat) - 18, 32, 5, t->accent);
+		gfx_fill_circle(bx - 12 - gfx_text_width(2, bat) - 18, 32 + off, 5, t->accent);
+}
+
+void gfx_draw_status_bar(const char *title, int touch_ok)
+{
+	gfx_draw_status_bar_ex(title, touch_ok, NULL);
 }
 
 void gfx_draw_app_header(const char *title, struct nova_rect *back_btn, int touch_ok)
 {
 	const struct nova_theme *t = gfx_theme();
-	int hy = NOVA_STATUS_BAR_H + 16;
+	int hy = gfx_status_bar_h() + 16;
 
 	gfx_clear_bg();
 	gfx_draw_status_bar(NULL, touch_ok);
@@ -1808,8 +3142,12 @@ void gfx_draw_app_header(const char *title, struct nova_rect *back_btn, int touc
 	back_btn->h = 58;
 	gfx_draw_button(back_btn, NULL, 2, 0, 0, 0);
 	gfx_draw_icon(ICON_BACK, back_btn->x + 30, back_btn->y + back_btn->h / 2, 24, t->accent);
-	gfx_draw_text(back_btn->x + 50, back_btn->y + (back_btn->h - 32) / 2, 2, t->text, "BACK");
+	gfx_draw_text_fit_left(back_btn->x + 50, back_btn->y + back_btn->h / 2,
+			     back_btn->x + back_btn->w - 8 - (back_btn->x + 50),
+			     2, t->text, "BACK");
 
-	gfx_draw_text_center(g_w / 2 + 46, hy + 6, 3, t->accent, title);
+	gfx_draw_text_fit_center(g_w / 2, hy + 6,
+				  g_w - 2 * (back_btn->x + back_btn->w + 12),
+				  3, t->accent, 0, title);
 	gfx_fill_hgrad(24, hy + 72, g_w - 48, 2, t->accent, t->border);
 }

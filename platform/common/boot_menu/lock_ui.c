@@ -31,7 +31,7 @@ static void draw_lock_header(const char *heading, const char *sub,
 			     const char *status, int is_err, int show_clock)
 {
 	const struct nova_theme *t = gfx_theme();
-	int y = NOVA_STATUS_BAR_H + 30;
+	int y = gfx_status_bar_h() + 30;
 
 	gfx_draw_wallpaper();
 	gfx_draw_status_bar("SECURITY", g_touch);
@@ -164,7 +164,7 @@ static void draw_pin_screen(const char *heading, const char *sub,
 			    int cancellable, int show_clock, int pressed_key)
 {
 	int i;
-	int dots_y = show_clock ? (NOVA_STATUS_BAR_H + 196) : (NOVA_STATUS_BAR_H + 178);
+	int dots_y = show_clock ? (gfx_status_bar_h() + 196) : (gfx_status_bar_h() + 178);
 
 	draw_lock_header(heading, sub, msg, is_err, show_clock);
 	draw_pin_dots(len, LOCK_PIN_MAX, dots_y);
@@ -341,6 +341,16 @@ restart:
 		if (ev & (NEV_VOLUP | NEV_VOLDN))
 			return -1;
 
+		if (count == 0 && (ev & NEV_TAP) && cancellable &&
+		    nova_inside(&g_cancel, x, y)) {
+			nova_haptic_tick();
+			gfx_draw_button(&g_cancel, "CANCEL", 2, 1, 0, 0);
+			gfx_present();
+			mdelay(45);
+			out[0] = '\0';
+			return 0;
+		}
+
 		if (touching) {
 			int steps, s, dx, dy;
 
@@ -349,16 +359,6 @@ restart:
 				px = x;
 				py = y;
 				have_prev = 1;
-			}
-
-			if (count == 0 && (ev & NEV_TAP) && cancellable &&
-			    nova_inside(&g_cancel, x, y)) {
-				nova_haptic_tick();
-				gfx_draw_button(&g_cancel, "CANCEL", 2, 1, 0, 0);
-				gfx_present();
-				mdelay(45);
-				out[0] = '\0';
-				return 0;
 			}
 
 			dx = x - px;
@@ -430,7 +430,7 @@ static int key_prompt(int type, const char *heading, const char *sub,
 		struct nova_rect badge = { W / 2 - 90, 490, 180, 170 };
 
 		draw_lock_header(heading, sub, msg, msg_err, 0);
-		draw_pin_dots(len, max, NOVA_STATUS_BAR_H + 178);
+		draw_pin_dots(len, max, gfx_status_bar_h() + 178);
 		gfx_draw_glass_panel(&badge, 32, 180, 1);
 		snprintf(num, sizeof(num), "%d", cand);
 		gfx_draw_text_center(W / 2, 514, 8, t->accent, num);
@@ -641,6 +641,7 @@ void novalk_lock_check(void)
 	touch_ok = (tpd_init() == 0);
 #endif
 	lockstore_get_prefs(&prefs);
+	gfx_set_language(prefs.language);
 	gfx_set_theme(prefs.theme_id);
 	nova_haptic_set_enabled(prefs.haptics);
 	novalk_backlight_set_percent(prefs.brightness);
@@ -802,13 +803,17 @@ static void settings_draw(struct nova_rect *back_btn)
 	gfx_draw_status_bar("SECURITY", g_touch);
 
 	back_btn->x = 24;
-	back_btn->y = NOVA_STATUS_BAR_H + 16;
+	back_btn->y = gfx_status_bar_h() + 16;
 	back_btn->w = 136;
 	back_btn->h = 58;
 	gfx_draw_button(back_btn, NULL, 2, 0, 0, 0);
 	gfx_draw_icon(ICON_BACK, back_btn->x + 30, back_btn->y + back_btn->h / 2, 24, t->accent);
-	gfx_draw_text(back_btn->x + 50, back_btn->y + 13, 2, 0xFFFFFF, "BACK");
-	gfx_draw_text_center(W / 2 + 46, NOVA_STATUS_BAR_H + 22, 3, t->accent, "SECURITY");
+	gfx_draw_text_fit_left(back_btn->x + 50, back_btn->y + back_btn->h / 2,
+				back_btn->x + back_btn->w - 8 - (back_btn->x + 50),
+				2, 0xFFFFFF, "BACK");
+	gfx_draw_text_fit_center(W / 2, gfx_status_bar_h() + 22,
+				  W - 2 * (back_btn->x + back_btn->w + 12),
+				  3, t->accent, 0, "SECURITY");
 
 	gfx_draw_glass_panel(&card, 28, 175, on);
 	gfx_draw_app_icon(card.x + 28, card.y + 42, 96, ICON_SECURITY,

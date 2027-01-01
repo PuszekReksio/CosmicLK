@@ -969,7 +969,7 @@ static struct mt6370_pmu_charger_info g_mt6370_pmu_charger_info = {
 	.vendor_id = 0x00,
 	.mivr = 4400,
 	.aicr = 500,
-	.cv = 4350,
+	.cv = 4400,
 	/* Set ichg 500mA for vsys overshoot */
 	.ichg = 500,
 	.ichg_dis_chg = 2000,

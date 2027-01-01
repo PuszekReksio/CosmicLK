@@ -10,6 +10,7 @@
 #include <dev/tpd.h>
 #include <target/cust_tpd.h>
 #endif
+#include "lock_store.h"
 #include "nova_input.h"
 
 #ifndef MTK_PMIC_PWR_KEY
@@ -17,23 +18,89 @@
 #endif
 
 #define SWIPE_THRESHOLD	56
-#define RELEASE_FRAMES	4
-#define VIBR_VOSEL_2V8	0x9
+#define TAP_SLOP	24
+#define RELEASE_FRAMES	2
+#define HAPTIC_LEVEL_MIN	15
+#define HAPTIC_LEVEL_DEF	80
+
+/*
+ * MT6357 RG_VIBR_VOSEL codes with datasheet output voltages:
+ * 0x0=1.2V 0x1=1.3V 0x2=1.5V 0x4=1.8V 0x5=2.0V 0x9=2.8V 0xB=3.0V 0xD=3.3V
+ */
+static const u8 vibr_vosel_tbl[] = {
+	0x0, 0x1, 0x2, 0x4, 0x5, 0x9, 0xB, 0xD
+};
 
 static int g_haptic_enabled = 1;
+static int g_haptic_level = -1;
+static int g_haptic_level_ovr = -1;
 static int g_haptic_active;
 static int g_haptic_phase;
 static ulong g_haptic_start;
 static ulong g_haptic_dur;
+static int g_vibr_on = -1;
+static u8 g_vibr_vosel = 0xFF;
+
+static int haptic_level_get(void)
+{
+	int lvl = g_haptic_level;
+
+	if (lvl < 0) {
+		struct novalk_prefs p;
+
+		lockstore_get_prefs(&p);
+		lvl = p.haptic_level;
+		if (lvl > 100)
+			lvl = HAPTIC_LEVEL_DEF;
+		g_haptic_level = lvl;
+	}
+	return lvl;
+}
+
+static u8 vibr_vosel(void)
+{
+	int lvl = g_haptic_level_ovr >= 0 ? g_haptic_level_ovr : haptic_level_get();
+
+	if (lvl < HAPTIC_LEVEL_MIN)
+		lvl = HAPTIC_LEVEL_MIN;
+	if (lvl > 100)
+		lvl = 100;
+	return vibr_vosel_tbl[((lvl - HAPTIC_LEVEL_MIN) * 7 + 42) / 85];
+}
 
 static void vibr_hw_set(int on)
 {
 	if (on) {
-		pmic_set_register_value(PMIC_RG_VIBR_VOSEL, VIBR_VOSEL_2V8);
-		pmic_set_register_value(PMIC_RG_LDO_VIBR_EN, 1);
-	} else {
+		u8 vosel = vibr_vosel();
+
+		if (g_vibr_vosel != vosel) {
+			pmic_set_register_value(PMIC_RG_VIBR_VOSEL, vosel);
+			g_vibr_vosel = vosel;
+		}
+		if (g_vibr_on != 1) {
+			pmic_set_register_value(PMIC_RG_LDO_VIBR_EN, 1);
+			g_vibr_on = 1;
+		}
+	} else if (g_vibr_on != 0) {
 		pmic_set_register_value(PMIC_RG_LDO_VIBR_EN, 0);
+		g_vibr_on = 0;
 	}
+}
+
+void nova_haptic_set_level(int pct)
+{
+	g_haptic_level_ovr = -1;
+	if (pct < 0)
+		pct = 0;
+	if (pct > 100)
+		pct = 100;
+	g_haptic_level = pct;
+	if (pct == 0) {
+		nova_haptic_stop();
+		return;
+	}
+	if (g_haptic_active)
+		vibr_hw_set(1);
 }
 
 void nova_haptic_set_enabled(int enabled)
@@ -50,7 +117,7 @@ int nova_haptic_get_enabled(void)
 
 void nova_haptic_pulse(int ms)
 {
-	if (!g_haptic_enabled || ms <= 0)
+	if (!g_haptic_enabled || ms <= 0 || haptic_level_get() <= 0)
 		return;
 	if (ms > 120)
 		ms = 120;
@@ -62,9 +129,29 @@ void nova_haptic_pulse(int ms)
 	g_haptic_dur = (ulong)ms;
 }
 
+void nova_haptic_pulse_ex(int ms, int level_pct)
+{
+	if (ms <= 0 || level_pct <= 0 || !g_haptic_enabled)
+		return;
+	if (level_pct > 100)
+		level_pct = 100;
+	if (ms > 300)
+		ms = 300;
+
+	g_haptic_level_ovr = level_pct;
+	vibr_hw_set(1);
+	g_haptic_active = 1;
+	g_haptic_phase = 0;
+	g_haptic_start = get_timer(0);
+	g_haptic_dur = (ulong)ms;
+}
+
 void nova_haptic_tick(void)
 {
-	nova_haptic_pulse(16);
+	/* 28ms like confirm: at 16ms the pulse was only felt before
+	 * because slow repaints after the tick kept the motor on past
+	 * nominal; serviced loops now stop it right at expiry. */
+	nova_haptic_pulse(28);
 }
 
 void nova_haptic_confirm(void)
@@ -74,7 +161,7 @@ void nova_haptic_confirm(void)
 
 void nova_haptic_error(void)
 {
-	if (!g_haptic_enabled)
+	if (!g_haptic_enabled || haptic_level_get() <= 0)
 		return;
 	vibr_hw_set(1);
 	g_haptic_active = 1;
@@ -103,6 +190,7 @@ void nova_haptic_service(void)
 		g_haptic_dur = 28;
 	} else {
 		vibr_hw_set(0);
+		g_haptic_level_ovr = -1;
 		g_haptic_active = 0;
 	}
 }
@@ -110,18 +198,48 @@ void nova_haptic_service(void)
 void nova_haptic_stop(void)
 {
 	vibr_hw_set(0);
+	g_haptic_level_ovr = -1;
 	g_haptic_active = 0;
 	g_haptic_phase = 0;
+}
+
+static int input_read_touch(int *px, int *py)
+{
+#ifdef MTK_TPD_SUPPORT
+	int tx = 0, ty = 0;
+	int w = video_screen_width();
+	int h = video_screen_height();
+
+	if (tpd_read(&tx, &ty) == 1 && w > 0 && h > 0) {
+		*px = tx * w / TPD_PANEL_WIDTH;
+		*py = ty * h / TPD_PANEL_HEIGHT;
+		return 1;
+	}
+#else
+	(void)px;
+	(void)py;
+#endif
+	return 0;
 }
 
 void nova_input_init(struct nova_input *in, int touch_ok)
 {
 	memset(in, 0, sizeof(*in));
 	in->touch_ok = touch_ok;
-	in->down = 1;
 	in->up = mtk_detect_key(MT65XX_MENU_SELECT_KEY);
 	in->dn = mtk_detect_key(MT65XX_MENU_OK_KEY);
 	in->pwr = mtk_detect_key(MTK_PMIC_PWR_KEY);
+	if (touch_ok) {
+		int px = 0, py = 0;
+
+		if (input_read_touch(&px, &py)) {
+			/* Ignore the gesture already in progress when we enter. */
+			in->down = 1;
+			in->swiped = 1;
+			in->sx = in->lx = px;
+			in->sy = in->ly = py;
+		}
+	}
 }
 
 void nova_input_wait_release(int touch_ok, int max_ms)
@@ -166,14 +284,9 @@ int nova_input_poll(struct nova_input *in, int *x, int *y, int *touching)
 
 #ifdef MTK_TPD_SUPPORT
 	if (in->touch_ok) {
-		int tx = 0, ty = 0;
-		int w = video_screen_width();
-		int h = video_screen_height();
+		int px = 0, py = 0;
 
-		if (tpd_read(&tx, &ty) == 1 && w > 0 && h > 0) {
-			int px = tx * w / TPD_PANEL_WIDTH;
-			int py = ty * h / TPD_PANEL_HEIGHT;
-
+		if (input_read_touch(&px, &py)) {
 			if (x) *x = px;
 			if (y) *y = py;
 			if (touching) *touching = 1;
@@ -186,7 +299,7 @@ int nova_input_poll(struct nova_input *in, int *x, int *y, int *touching)
 				in->sx = px;
 				in->sy = py;
 				in->swiped = 0;
-				ev |= NEV_TAP;
+				ev |= NEV_PRESS;
 			} else if (!in->swiped) {
 				int dx = px - in->sx;
 				int dy = py - in->sy;
@@ -199,17 +312,22 @@ int nova_input_poll(struct nova_input *in, int *x, int *y, int *touching)
 					else
 						ev |= (dy > 0) ? NEV_SWIPE_DOWN : NEV_SWIPE_UP;
 					in->swiped = 1;
-					in->sx = px;
-					in->sy = py;
 				}
 			}
 		} else if (in->down) {
 			if (++in->miss >= RELEASE_FRAMES) {
+				int was_swiped = in->swiped;
+				int dx = in->lx - in->sx;
+				int dy = in->ly - in->sy;
+
 				in->down = 0;
 				in->swiped = 0;
 				if (x) *x = in->lx;
 				if (y) *y = in->ly;
 				ev |= NEV_RELEASE;
+				if (!was_swiped &&
+				    dx * dx + dy * dy <= TAP_SLOP * TAP_SLOP)
+					ev |= NEV_TAP;
 			}
 		}
 	}

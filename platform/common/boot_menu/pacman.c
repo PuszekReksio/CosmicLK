@@ -235,7 +235,7 @@ static void draw_ghost_sprite(const struct pm_ghost *g, int cx, int cy, int rad,
 static void draw_hud(int touch_ok)
 {
 	const struct nova_theme *t = gfx_theme();
-	struct nova_rect hud = { 18, NOVA_STATUS_BAR_H + 12, W - 36, 108 };
+	struct nova_rect hud = { 18, gfx_status_bar_h() + 12, W - 36, 108 };
 	char line[48];
 	int i;
 
@@ -598,7 +598,7 @@ static void layout_pacman(void)
 	int pad_y, bw, bh, cx;
 
 	ox = (W - PM_COLS * PM_TILE) / 2;
-	oy = NOVA_STATUS_BAR_H + 138;
+	oy = gfx_status_bar_h() + 138;
 
 	pad_y = oy + PM_ROWS * PM_TILE + 42;
 	bw = 136;

@@ -345,6 +345,11 @@ struct boot_tag_plat_dbg_info {
 	dbg_info_in_bootargs info[INFO_TYPE_MAX];
 };
 
+#define BOOT_TAG_PL_VERSION       0x88610014
+struct boot_tag_pl_version {
+	char pl_version[8];
+};
+
 #define BOOT_TAG_IMGVER_INFO      0x88610015
 struct boot_tag_imgver_info {
 	u32 pl_imgver_status;
@@ -420,6 +425,7 @@ struct boot_tag {
 		struct boot_tag_sram_info sram_info;
 		struct boot_tag_plat_dbg_info plat_dbg_info;
 		struct boot_tag_ptp ptp_volt;
+		struct boot_tag_pl_version pl_version;
 		struct boot_tag_imgver_info imgver_info;
 		struct boot_tag_max_cpus max_cpus;
 		struct boot_tag_chr_info chr_info;

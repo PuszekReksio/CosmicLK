@@ -56,6 +56,7 @@
 #endif
 #include <img_info.h>
 #include <part_interface.h>
+#include <lp_partition.h>
 #include <block_generic_interface.h>
 
 /*For gpt update*/
@@ -337,7 +338,11 @@ void cmd_download(const char *arg, void *data, unsigned sz)
 {
 	bool result = false;
 #ifdef MTK_ULTRA_FLASH
+#ifdef LP_PARTITION_SUPPORT
+	if(g_ultra_flash_enable && (partition_name_history_len!=0) && (!is_special_partition(partition_name_history)) && (!lp_partition_is_logical(partition_name_history)))
+#else
 	if(g_ultra_flash_enable && (partition_name_history_len!=0) && (!is_special_partition(partition_name_history)))
+#endif
 	{
 		result = cmd_download_ultra(arg, data, sz);
 	}
@@ -459,6 +464,34 @@ bool cmd_flash_mmc_img(const char* arg, void* data, unsigned sz)
 		else {
 			index = partition_get_index(arg);
 			if (index == INVALID_PTN) {
+#ifdef LP_PARTITION_SUPPORT
+				if (lp_partition_is_logical(arg)) {
+					uint64_t lp_size = 0;
+
+					if (lp_partition_get_size(arg, &lp_size) != 0) {
+						set_response_msg("This partition doesn't exist");
+						return false;
+					}
+					if (!strcmp(arg, "boot") || !strcmp(arg, "boot_a") ||
+					!strcmp(arg, "boot_b") || !strcmp(arg, "recovery")) {
+						if (memcmp((void *)data, BOOTIMG_MAGIC, BOOTIMG_MAGIC_SZ-1)) {
+							set_response_msg("image is not a boot image");
+							return false;
+						}
+					}
+					if (ROUND_TO_PAGE(sz,511) > lp_size) {
+						set_response_msg("size too large");
+						return false;
+					}
+					if (lp_partition_write(arg, 0, data, sz) != 0) {
+						set_response_msg("flash write failure");
+						return false;
+					}
+					novalk_fastboot_ui_transfer_advance(sz);
+					novalk_fastboot_ui_flash_finish();
+					return true;
+				}
+#endif
                 set_response_msg("This partition doesn't exist");
                 return false;
 			}
@@ -582,27 +615,41 @@ bool cmd_flash_mmc_sparse_img(const char* arg, void* data, unsigned sz)
 	unsigned long long ptn = 0;
 	unsigned long long size = 0;
 	int index = INVALID_PTN;
+	bool is_lp = false;
 #if (defined(MTK_UFS_SUPPORT) || defined(MTK_NEW_COMBO_EMMC_SUPPORT))
-	unsigned int part_id;
+	unsigned int part_id = 0;
 #endif
 
 	index = partition_get_index(arg);
 	if (INVALID_PTN == index) {
-        set_response_msg("This partition doesn't exist");
-        return false;
+#ifdef LP_PARTITION_SUPPORT
+		if (lp_partition_is_logical(arg)) {
+			is_lp = true;
+			if (lp_partition_get_size(arg, &size) != 0) {
+				set_response_msg("This partition doesn't exist");
+				return false;
+			}
+		} else
+#endif
+		{
+			set_response_msg("This partition doesn't exist");
+			return false;
+		}
 	}
 
-	ptn = partition_get_offset(index);
-	if (ptn == (unsigned long long)(-1)) {
-        set_response_msg("partition offset is wrong");
-        return false;
-	}
-	dprintf(ALWAYS, "partition(%s) index is %d, ptn is 0x%llx\n", arg, index, ptn);
+	if (!is_lp) {
+		ptn = partition_get_offset(index);
+		if (ptn == (unsigned long long)(-1)) {
+			set_response_msg("partition offset is wrong");
+			return false;
+		}
+		dprintf(ALWAYS, "partition(%s) index is %d, ptn is 0x%llx\n", arg, index, ptn);
 #if (defined(MTK_UFS_SUPPORT) || defined(MTK_NEW_COMBO_EMMC_SUPPORT))
-	part_id = partition_get_region(index);
+		part_id = partition_get_region(index);
 #endif
 
-	size = partition_get_size(index);
+		size = partition_get_size(index);
+	}
 
 	/* Read and skip over sparse image header */
 	sparse_header = (sparse_header_t *) data;
@@ -683,6 +730,31 @@ bool cmd_flash_mmc_sparse_img(const char* arg, void* data, unsigned sz)
 
 				dprintf (ALWAYS, "Raw: start block addr: 0x%x\n", total_blocks);
 
+#ifdef LP_PARTITION_SUPPORT
+				if (is_lp) {
+					unsigned int off = 0;
+
+					while (off < chunk_data_sz) {
+						unsigned int step = chunk_data_sz - off;
+
+						if (step > 1024u * 1024u)
+							step = 1024u * 1024u;
+						if (lp_partition_write(arg,
+								       (uint64_t)total_blocks * sparse_header->blk_sz + off,
+								       (char *)data + off,
+								       step) != 0) {
+							set_response_msg("flash write failure");
+							return false;
+						}
+						off += step;
+						novalk_fastboot_ui_transfer_advance(step);
+					}
+					total_blocks += chunk_header->chunk_sz;
+					data += chunk_data_sz;
+					break;
+				}
+#endif
+
 #ifdef EMMC_TYPE
 #if (defined(MTK_UFS_SUPPORT) || defined(MTK_NEW_COMBO_EMMC_SUPPORT))
 				//dprintf (ALWAYS, "partid %d, addr 0x%llx, partsz 0x%x\n", part_id, ptn + ((unsigned long long)total_blocks*sparse_header->blk_sz) , chunk_data_sz);
@@ -748,6 +820,18 @@ bool cmd_flash_mmc_sparse_img(const char* arg, void* data, unsigned sz)
 				while (left > 0) {
 
 					unsigned int todo = (left > FILL_BUF_BLOCK_CNT) ? FILL_BUF_BLOCK_CNT : left;
+#ifdef LP_PARTITION_SUPPORT
+					if (is_lp) {
+						if (lp_partition_write(arg,
+								       (uint64_t)total_blocks * sparse_header->blk_sz,
+								       fill_buf, (uint64_t)todo * sparse_header->blk_sz) != 0) {
+							set_response_msg("CHUNK_TYPE_FILL flash write failure");
+							return false;
+						}
+						novalk_fastboot_ui_transfer_advance((uint64_t)todo * sparse_header->blk_sz);
+					} else
+#endif
+					{
 #if (defined(MTK_UFS_SUPPORT) || defined(MTK_NEW_COMBO_EMMC_SUPPORT))
 					size_wrote = emmc_write(part_id, ptn + ((uint64_t)total_blocks*sparse_header->blk_sz),
 						fill_buf, (u64)todo * sparse_header->blk_sz);
@@ -760,6 +844,7 @@ bool cmd_flash_mmc_sparse_img(const char* arg, void* data, unsigned sz)
                     set_response_msg("CHUNK_TYPE_FILL flash write failure");
                     //free(fill_buf);
                     return false;
+					}
 					}
 
 					total_blocks += todo;
@@ -794,6 +879,7 @@ bool cmd_flash_mmc_sparse_img(const char* arg, void* data, unsigned sz)
         set_response_msg("sparse image write failure");
 		return false;
 	} else {
+		novalk_fastboot_ui_flash_finish();
 		display_info("\n\nOK");
 		fastboot_okay("");
 	}
@@ -926,7 +1012,11 @@ void cmd_flash_mmc(const char *arg, void *data, unsigned sz)
 {
 #ifdef MTK_ULTRA_FLASH
 	bool result = false;
+#ifdef LP_PARTITION_SUPPORT
+	if(g_ultra_flash_enable && (partition_name_history_len!=0) && (!is_special_partition(partition_name_history)) && (!lp_partition_is_logical(partition_name_history)))
+#else
 	if(g_ultra_flash_enable && (partition_name_history_len!=0) && (!is_special_partition(partition_name_history)))
+#endif
 	{
 		fastboot_info(partition_name_history);
 		fastboot_okay("");
@@ -978,6 +1068,7 @@ bool flash_storage(const char* arg, void* data, unsigned sz)
         }
         else
         {
+            novalk_fastboot_ui_transfer_end(0, error_msg);
             fastboot_fail(error_msg);
         }
 
@@ -1231,6 +1322,42 @@ void cmd_erase_mmc(const char *arg, void *data, unsigned sz)
 		{
 			index = partition_get_index(arg);
 			if (index == -1) {
+#ifdef LP_PARTITION_SUPPORT
+				if (lp_partition_is_logical(arg)) {
+					uint64_t lp_size = 0;
+
+#ifdef MTK_SECURITY_SW_SUPPORT
+					if (sec_format_permission_chk(arg, &permitted)) {
+						if(snprintf(msg, sizeof(msg), "failed to get format permission for partition '%s'\n", arg) < 0)
+						{
+							fastboot_fail("ghost snprintf error.");
+							return;
+						}
+						fastboot_fail(msg);
+						return;
+					}
+
+					if (0 == permitted) {
+						if(snprintf(msg, sizeof(msg), "format for partition '%s' is not allowed\n", arg) < 0)
+						{
+							fastboot_fail("ghost snprintf error.");
+							return;
+						}
+						fastboot_fail(msg);
+						return;
+					}
+#endif
+					if (lp_partition_get_size(arg, &lp_size) != 0) {
+						fastboot_fail_wrapper("Erase error.");
+						return;
+					}
+					if (lp_partition_erase(arg) == 0)
+						fastboot_ok_wrapper("OK", lp_size);
+					else
+						fastboot_fail_wrapper("Erase error.");
+					return;
+				}
+#endif
 				fastboot_fail_wrapper("Partition table doesn't exist");
 				return;
 			}

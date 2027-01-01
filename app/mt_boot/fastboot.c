@@ -45,6 +45,7 @@
 #include "sys_commands.h"
 #include <block_generic_interface.h>
 #include <part_interface.h>
+#include <lp_partition.h>
 #include <pal_log.h>
 #ifdef MTK_AB_OTA_UPDATER
 #include <bootctrl.h>
@@ -64,6 +65,7 @@ extern int get_off_mode_charge_status(void);  // FIXME!!! #include <xxx.h>      
 #include "sec_unlock.h"
 #endif
 #include <platform/boot_mode.h>
+#include <platform/ram_console.h>
 #define MAX_RSP_SIZE 64
 /* MAX_USBFS_BULK_SIZE: if use USB3 QMU GPD mode: cannot exceed 63 * 1024 */
 #define MAX_USBFS_BULK_SIZE (16 * 1024)
@@ -265,7 +267,7 @@ int usb_read(void *_buf, unsigned len)
 			status_t ret;
 
 			do {
-				ret = event_wait_timeout(&txn_done, 500);
+				ret = event_wait_timeout(&txn_done, 11);
 				if (ret == ERR_TIMED_OUT)
 					novalk_fastboot_ui_tick();
 			} while (ret == ERR_TIMED_OUT);
@@ -523,7 +525,7 @@ static int fastboot_handler(void *arg)
 		status_t ret;
 
 		do {
-			ret = event_wait_timeout(&usb_online, 500);
+			ret = event_wait_timeout(&usb_online, 11);
 			if (ret == ERR_TIMED_OUT)
 				novalk_fastboot_ui_tick();
 		} while (ret == ERR_TIMED_OUT);
@@ -555,6 +557,27 @@ static struct udc_gadget fastboot_gadget = {
 	.ept        = fastboot_endpoints,
 };
 
+#ifdef LP_PARTITION_SUPPORT
+static void lp_publish_kv(const char *prefix, const char *name, const char *value)
+{
+	uint32_t plen = strlen(prefix);
+	uint32_t nlen = plen + strlen(name) + 1;
+	uint32_t vlen = strlen(value) + 1;
+	char *vname = malloc(nlen);
+	char *vval = malloc(vlen);
+
+	if (!vname || !vval) {
+		free(vname);
+		free(vval);
+		return;
+	}
+	memcpy(vname, prefix, plen);
+	strcpy(vname + plen, name);
+	memcpy(vval, value, vlen);
+	fastboot_publish(vname, vval);
+}
+#endif
+
 extern void fastboot_oem_register();
 void register_partition_var(void)
 {
@@ -562,7 +585,7 @@ void register_partition_var(void)
 	unsigned long long p_size;
 	char part_type[] = "partition-type:";
 	char part_size[] = "partition-size:";
-	char *type_buf;
+	char *type_buf = "raw";
 	char *value_buf;
 	char *var_name_buf;
 	char *p_name_buf;
@@ -577,9 +600,11 @@ void register_partition_var(void)
 		p_size = partition_get_size(i);
 		if ((long long)p_size == -1)
 			continue;
-		partition_get_name(i,&p_name_buf);
+		if (partition_get_name(i, &p_name_buf) != 0 || !p_name_buf)
+			continue;
 
-		partition_get_type(i,&type_buf);
+		if (partition_get_type(i, &type_buf) != 0 || !type_buf)
+			type_buf = "raw";
 
 		buf_len = strlen(part_type) + strlen(p_name_buf)+1;
 		var_name_buf = malloc(buf_len);
@@ -619,8 +644,150 @@ void register_partition_var(void)
 		//printf("%d %s %s\n",i,var_name_buf,value_buf);
 	}
 
+#ifdef LP_PARTITION_SUPPORT
+	{
+		uint32_t lp_count = lp_partition_count();
+		uint32_t li;
+
+		for (li = 0; li < lp_count; li++) {
+			char lp_name[40];
+			char var_tmp[64];
+			uint64_t lp_size = 0;
+			uint32_t name_len;
+
+			if (lp_partition_get_info(li, lp_name, sizeof(lp_name), &lp_size) != 0)
+				continue;
+			if (!strcmp(lp_name, "super"))
+				continue;
+
+			if (snprintf(var_tmp, sizeof(var_tmp), "is-logical:%s", lp_name) >= 0 &&
+			    fastboot_get_var(var_tmp)[0] == '\0')
+				lp_publish_kv("is-logical:", lp_name, "yes");
+
+			lp_publish_kv("partition-type:", lp_name, "raw");
+
+			{
+				char val_tmp[20];
+				if (snprintf(val_tmp, sizeof(val_tmp), "%llx",
+					     (unsigned long long)lp_size) >= 0)
+					lp_publish_kv("partition-size:", lp_name, val_tmp);
+			}
+
+			name_len = strlen(lp_name);
+			if (name_len > 2 && lp_name[name_len - 2] == '_' &&
+			    (lp_name[name_len - 1] == 'a' || lp_name[name_len - 1] == 'b')) {
+				char base[40];
+				uint32_t base_len = name_len - 2;
+
+				if (base_len < sizeof(base)) {
+					memcpy(base, lp_name, base_len);
+					base[base_len] = '\0';
+					if (snprintf(var_tmp, sizeof(var_tmp), "has-slot:%s", base) >= 0 &&
+					    fastboot_get_var(var_tmp)[0] == '\0')
+						lp_publish_kv("has-slot:", base, "yes");
+				}
+			}
+		}
+	}
+#endif
+
 	is_registered = 1;
 }
+
+#ifdef LP_PARTITION_SUPPORT
+static void cmd_resize_logical_partition(const char *arg, void *data, unsigned sz)
+{
+	char name[40];
+	const char *sep, *num;
+	uint64_t value = 0, new_size = 0;
+	uint64_t max_val = ~(uint64_t)0;
+	uint32_t base = 10, nlen;
+	char var[64];
+
+	(void)data;
+	(void)sz;
+
+	if (!arg) {
+		fastboot_fail("invalid resize request");
+		return;
+	}
+	sep = strchr(arg, ':');
+	if (!sep || sep == arg) {
+		fastboot_fail("invalid resize request");
+		return;
+	}
+	nlen = (uint32_t)(sep - arg);
+	if (nlen >= sizeof(name)) {
+		fastboot_fail("invalid resize request");
+		return;
+	}
+	memcpy(name, arg, nlen);
+	name[nlen] = '\0';
+
+	num = sep + 1;
+	if (num[0] == '0' && (num[1] == 'x' || num[1] == 'X')) {
+		base = 16;
+		num += 2;
+	}
+	if (*num == '\0') {
+		fastboot_fail("invalid resize request");
+		return;
+	}
+	for (; *num; num++) {
+		uint32_t d;
+
+		if (*num >= '0' && *num <= '9')
+			d = (uint32_t)(*num - '0');
+		else if (base == 16 && *num >= 'a' && *num <= 'f')
+			d = (uint32_t)(*num - 'a' + 10);
+		else if (base == 16 && *num >= 'A' && *num <= 'F')
+			d = (uint32_t)(*num - 'A' + 10);
+		else {
+			fastboot_fail("invalid resize request");
+			return;
+		}
+		if (value > (max_val - d) / base) {
+			fastboot_fail("invalid resize request");
+			return;
+		}
+		value = value * base + d;
+	}
+
+	if (lp_partition_resize(name, value, &new_size) != 0) {
+		const char *err = lp_partition_last_error();
+		fastboot_fail((err && err[0]) ? err : "logical partition resize failed");
+		return;
+	}
+	novalk_fastboot_ui_flash_plan((unsigned long long)new_size, name);
+
+	if (snprintf(var, sizeof(var), "partition-size:%s", name) < 0) {
+		fastboot_okay("");
+		return;
+	}
+	{
+		char *val = malloc(20);
+
+		if (val) {
+			if (snprintf(val, 20, "%llx", (unsigned long long)new_size) >= 0) {
+				if (fastboot_get_var(var)[0] != '\0') {
+					fastboot_update_var(var, val);
+					val = NULL;
+				} else {
+					char *vname = malloc(strlen(var) + 1);
+
+					if (vname) {
+						strcpy(vname, var);
+						fastboot_publish(vname, val);
+						val = NULL;
+					}
+				}
+			}
+			free(val);
+		}
+	}
+	fastboot_okay("");
+}
+#endif
 
 /* return value: 1: option is valid, 0: option is invalid */
 static unsigned int is_option_valid(unsigned int lower, unsigned int upper, unsigned int option)
@@ -877,6 +1044,7 @@ int fastboot_init(void *base, unsigned size)
 	thread_t *thr;
 	int ret;
 	static char dl_max_str[11];  // Take NULL and leading 0x into account. SCRATCH_SIZE must be <= 32-bits
+	static char ramoops_str[16];
 
 	dprintf(ALWAYS, "fastboot_init()\n");
 
@@ -905,6 +1073,9 @@ int fastboot_init(void *base, unsigned size)
 #endif
 	fastboot_register("flash:", cmd_flash_mmc, TRUE, TRUE);
 	fastboot_register("erase:", cmd_erase_mmc, TRUE, TRUE);
+#ifdef LP_PARTITION_SUPPORT
+	fastboot_register("resize-logical-partition:", cmd_resize_logical_partition, TRUE, TRUE);
+#endif
 
 	fastboot_register("oem printk-ratelimit", cmd_printk_ratelimit, TRUE, FALSE);
 	fastboot_register("continue", cmd_continue, TRUE, TRUE);
@@ -912,6 +1083,7 @@ int fastboot_init(void *base, unsigned size)
 	fastboot_register("reboot-bootloader", cmd_reboot_bootloader, TRUE, FALSE);
 	fastboot_register("reboot-recovery",cmd_reboot_recovery, TRUE, FALSE);
 	fastboot_register("reboot-fastboot",cmd_reboot_fastboot, TRUE, FALSE);
+	fastboot_register("reboot-system",cmd_reboot_system, TRUE, FALSE);
 
 	fastboot_publish("product", PROJECT);
 	fastboot_publish("kernel", "lk");
@@ -921,6 +1093,10 @@ int fastboot_init(void *base, unsigned size)
 #endif
 	fastboot_publish("serialno", sn_buf);
 
+#ifdef LP_PARTITION_SUPPORT
+	if (lp_partition_init() != 0)
+		dprintf(ALWAYS, "LP init failed: %s\n", lp_partition_last_error());
+#endif
 	register_partition_var();
 
 	update_device_info();
@@ -934,6 +1110,18 @@ int fastboot_init(void *base, unsigned size)
 	/*LXO: Download related command*/
 	fastboot_register("download:", cmd_download, TRUE, FALSE);
 	fastboot_publish("max-download-size", dl_max_str);
+	fastboot_publish("max-fetch-size", "0x100000");
+	{
+		u32 ramoops_addr, ramoops_size, console_size, pmsg_size;
+
+		ramoops_size = 0;
+		if (ram_console_pstore_info_safe(&ramoops_addr, &ramoops_size,
+		                                 &console_size, &pmsg_size))
+			snprintf(ramoops_str, sizeof(ramoops_str), "0x%X", ramoops_size);
+		else
+			snprintf(ramoops_str, sizeof(ramoops_str), "0x0");
+		fastboot_publish("partition-size:ramoops", ramoops_str);
+	}
 	/*LXO: END!Download related command*/
 
 	fastboot_oem_register();

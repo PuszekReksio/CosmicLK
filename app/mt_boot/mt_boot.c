@@ -74,6 +74,7 @@
 #endif
 #include <mt_boot.h>
 #include <boot_menu.h>
+#include "../../platform/common/boot_menu/lock_store.h"
 #include <libfdt.h>
 #include <ufdt_overlay.h>       // for ufdt_install_blob(), ufdt_apply_overlay()
 #include <mt_rtc.h>             // for Check_RTC_Recovery_Mode()
@@ -621,6 +622,66 @@ void memcpy_u8(unsigned char *dest, unsigned char *src, unsigned int size)
 extern bool decompress_kernel(unsigned char *in, void *out, int inlen,
 			      int outlen);
 
+/* Disable the MTK panel ESD check worker in the decompressed kernel Image.
+ * On borag the panel sometimes stops answering DSI ESD reads; the kernel
+ * cuts panel power and leaves the screen black.  Match the exact prologue of
+ * primary_display_check_recovery_worker_kthread from
+ * 4.19.191-borag-cosmic-r2 and turn it into "return 0" so no ESD read or
+ * recovery happens.  No-op on any other kernel image.
+ */
+static void nova_patch_kernel_esd(void *kernel)
+{
+	volatile u32 *img = (volatile u32 *)kernel;
+	const u32 off = 0x00803828U;
+	u32 image_size;
+
+	if (!kernel)
+		return;
+	if (img[0x38 / 4] != 0x644D5241U ||
+	    *(volatile u64 *)((u8 *)kernel + 0x08) != 0x00080000U)
+		return;
+	image_size = (u32)*(volatile u64 *)((u8 *)kernel + 0x10);
+	if (image_size < off + 8 || image_size > 0x04000000U)
+		return;
+	if (img[off / 4] != 0xa9bd7bfdU || img[(off + 4) / 4] != 0xa90157f6U ||
+	    img[(off + 8) / 4] != 0xa9024ff4U || img[(off + 12) / 4] != 0x910003fdU)
+		return;
+	img[off / 4] = 0x52800000U;      /* mov w0, #0 */
+	img[(off + 4) / 4] = 0xd65f03c0U; /* ret */
+	arch_clean_invalidate_cache_range((addr_t)((u8 *)kernel + off), 8);
+	dprintf(CRITICAL, "novalk: kernel ESD check disabled\n");
+}
+
+/* Display-test: force the kernel DJ LCM init to run ENP/ENN + bias writes
+ * (skip the !gesture_dubbleclick_en branch) and use the LK bias value
+ * 0x01=0x12 instead of 0x14.  Exact signature check, no-op otherwise.
+ */
+static void nova_patch_kernel_dj(void *kernel)
+{
+	volatile u32 *img = (volatile u32 *)kernel;
+	const u32 off_skip = 0x0076ea3cU;
+	const u32 off_bias = 0x0076eaa8U;
+	u32 image_size;
+
+	if (!kernel)
+		return;
+	if (img[0x38 / 4] != 0x644D5241U ||
+	    *(volatile u64 *)((u8 *)kernel + 0x08) != 0x00080000U)
+		return;
+	image_size = (u32)*(volatile u64 *)((u8 *)kernel + 0x10);
+	if (image_size < off_skip + 4 || image_size < off_bias + 4 ||
+	    image_size > 0x04000000U)
+		return;
+	if (img[off_skip / 4] != 0x35000528U ||
+	    img[off_bias / 4] != 0x52800281U)
+		return;
+	img[off_skip / 4] = 0xd503201fU;  /* nop: always run ENP/ENN + bias */
+	img[off_bias / 4] = 0x52800241U;  /* mov w1, #0x12 */
+	arch_clean_invalidate_cache_range((addr_t)((u8 *)kernel + off_skip), 4);
+	arch_clean_invalidate_cache_range((addr_t)((u8 *)kernel + off_bias), 4);
+	dprintf(CRITICAL, "novalk: kernel DJ init forced, bias 0x01=0x12\n");
+}
+
 #if defined(MTK_GOOGLE_TRUSTY_SUPPORT)
 int trusty_dts_append(void *fdt)
 {
@@ -823,6 +884,16 @@ int boot_linux_fdt(void *kernel, unsigned *tags,
 				      (void *)kernel_target_addr, (int)zimage_size,
 				      (int)kernel_sz_mb)) {
 			panic("decompress kernel image fail!!!\n");
+		}
+		{
+			struct novalk_prefs esd_prefs;
+
+			lockstore_init();
+			lockstore_get_prefs(&esd_prefs);
+			/* display-test: force ESD worker patch regardless of prefs */
+			(void)esd_prefs;
+			nova_patch_kernel_esd(kernel_target_addr);
+			nova_patch_kernel_dj(kernel_target_addr);
 		}
 	} else {
 		pal_log_info("32 bits kernel\n");
@@ -1975,7 +2046,7 @@ static inline int read_product_usbid(char *serialno)
 
 /******************************************************************************
 ******************************************************************************/
-static void set_serial_num(void)
+void mt_set_serial_num(void)
 {
 	unsigned int len;
 	char *id_tmp = get_env("MTK_DEVICE_ID");
@@ -2031,7 +2102,7 @@ void mt_boot_init(const struct app_descriptor *app)
 	unsigned usb_init = 0;
 	unsigned sz = 0;
 
-	set_serial_num();
+	mt_set_serial_num();
 
 #ifdef MTK_DEBUG_SHELL
     if (app != NULL)
@@ -2055,7 +2126,7 @@ void mt_boot_init(const struct app_descriptor *app)
 
 	/* recovery and factory keys skip the boot menu, not the lock */
 	if (g_boot_mode == RECOVERY_BOOT || g_boot_mode == FACTORY_BOOT ||
-	    g_boot_mode == ATE_FACTORY_BOOT)
+	    g_boot_mode == ATE_FACTORY_BOOT || novalk_combo_direct_boot)
 		novalk_lock_check();
 
 	/* Will not return */

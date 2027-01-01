@@ -54,7 +54,7 @@ enum nova_icon {
 	ICON_CHEVRON
 };
 
-#define NOVA_STATUS_BAR_H	64
+#define NOVA_STATUS_BAR_BASE_H	64
 
 int  gfx_init(int use_backbuffer);
 void gfx_shutdown(void);
@@ -65,11 +65,30 @@ const struct nova_theme *gfx_theme(void);
 const struct nova_theme *gfx_theme_by_id(int id);
 void gfx_set_theme(int id);
 int  gfx_get_theme_id(void);
+void gfx_set_language(int lang);
+int  gfx_get_language(void);
+const char *nova_tr(const char *s);
 
 void gfx_mark_dirty(int y0, int y1);
 void gfx_present(void);
 void gfx_present_full(void);
+void gfx_set_direct(int on);
+u32  gfx_frame_period_ms(void);
+u32  gfx_frame_index(void);
+int  gfx_frame_due(u32 *last_idx);
+unsigned gfx_present_count(void);
+unsigned gfx_vsync_waits(void);
+unsigned gfx_vsync_timeouts(void);
+unsigned gfx_max_present_ms(void);
+void gfx_sync_shadow(void);
 void gfx_transition_slide(int dir);
+void gfx_set_clip_y(int y0, int y1);
+void gfx_save_rect(int x, int y, int w, int h, u32 *buf);
+void gfx_restore_rect(int x, int y, int w, int h, const u32 *buf);
+void gfx_restore_rect_stride(int x, int y, int w, int h, const u32 *buf, int stride);
+#define GLOW_BOX	56
+void gfx_glow_begin(int cx, int cy, int star);
+void gfx_glow_tick(void);
 
 u32  gfx_blend_color(u32 dst, u32 src, u8 alpha);
 u32  gfx_lerp_color(u32 a, u32 b, int num, int den);
@@ -103,6 +122,10 @@ void gfx_draw_text_shadow(int x, int y, int scale, u32 fg, const char *s);
 void gfx_draw_text_center(int cx, int y, int scale, u32 fg, const char *s);
 void gfx_draw_text_right(int rx, int y, int scale, u32 fg, const char *s);
 void gfx_draw_text_clip(int x, int y, int max_w, int scale, u32 fg, const char *s);
+void gfx_draw_text_fit_center(int cx, int y, int max_w, int scale, u32 fg,
+			      int shadow, const char *s);
+void gfx_draw_text_fit_left(int x, int cy, int max_w, int scale, u32 fg,
+			    const char *s);
 
 void gfx_draw_card(const struct nova_rect *r, int radius, int selected, int pressed);
 void gfx_draw_star_accent(int cx, int cy, int r, u32 color);void gfx_draw_button(const struct nova_rect *r, const char *label, int scale,
@@ -113,7 +136,11 @@ void gfx_draw_toggle(int x, int y, int w, int h, int on);
 void gfx_draw_slider(int x, int y, int w, int h, int pct);
 
 void gfx_draw_icon(int icon, int cx, int cy, int sz, u32 color);
+int  gfx_status_bar_offset(void);
+void gfx_set_status_bar_offset(int off);
+int  gfx_status_bar_h(void);
 void gfx_draw_status_bar(const char *title, int touch_ok);
+void gfx_draw_status_bar_ex(const char *title, int touch_ok, const char *clk_override);
 void gfx_draw_app_header(const char *title, struct nova_rect *back_btn, int touch_ok);
 
 int  gfx_sin60(int idx);

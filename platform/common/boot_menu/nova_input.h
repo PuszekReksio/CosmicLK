@@ -12,6 +12,7 @@
 #define NEV_SWIPE_RIGHT	0x0040
 #define NEV_SWIPE_UP	0x0080
 #define NEV_SWIPE_DOWN	0x0100
+#define NEV_PRESS	0x0200
 
 struct nova_input {
 	int touch_ok;
@@ -29,7 +30,9 @@ int  nova_input_poll(struct nova_input *in, int *x, int *y, int *touching);
 
 void nova_haptic_set_enabled(int enabled);
 int  nova_haptic_get_enabled(void);
+void nova_haptic_set_level(int pct);
 void nova_haptic_pulse(int ms);
+void nova_haptic_pulse_ex(int ms, int level_pct);
 void nova_haptic_tick(void);
 void nova_haptic_confirm(void);
 void nova_haptic_error(void);

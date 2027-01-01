@@ -70,13 +70,29 @@ void lockstore_note_ok(void);
 
 int lockstore_cred_valid(int type, const char *cred);
 
-#define NOVALK_THEME_COUNT	5
+#define NOVALK_THEME_COUNT	7
 
 /* Display time settings (applied on top of the UTC hardware RTC). */
 #define NOVALK_TZ_MIN_MIN	(-720)	/* UTC-12:00 */
 #define NOVALK_TZ_MAX_MIN	840	/* UTC+14:00 */
 #define NOVALK_TZ_STEP_MIN	30
 #define NOVALK_TZ_DEFAULT_MIN	(-480)	/* UTC-08:00 */
+#define NOVALK_AUTOBOOT_SYSTEM	0
+#define NOVALK_AUTOBOOT_FASTBOOT	1
+#define NOVALK_AUTOBOOT_COUNT	2
+#define NOVALK_KEYACT_NONE	0
+#define NOVALK_KEYACT_SYSTEM	1
+#define NOVALK_KEYACT_RECOVERY	2
+#define NOVALK_KEYACT_FASTBOOT	3
+#define NOVALK_KEYACT_MENU	4
+#define NOVALK_KEYACT_COUNT	5
+#define NOVALK_BOOT_VIB_ON	1
+#define NOVALK_BOOT_VIB_OFF	2
+#define NOVALK_CAT_ANIM_ON	1
+#define NOVALK_CAT_ANIM_OFF	2
+#define NOVALK_GLOW_ON	1
+#define NOVALK_GLOW_OFF	2
+/* boot_vib: 0 = unset (registro viejo) => ON efectivo (comportamiento stock) */
 
 struct novalk_prefs {
 	u32 magic;
@@ -90,9 +106,65 @@ struct novalk_prefs {
 	u16 game2048_best;
 	u16 pacman_best;
 	u8  clock_12h;
-	u8  rsvd0;
+	u8  status_bar_offset;
+	u8  haptic_level;
 	s16 tz_offset_min;
+	u8  language;
+	u8  boot_slot;
+	u8  esd_disable;
+	u8  auto_boot_dest;
+	u8  boot_vib;
+	u8  boot_vib_level;
+	u16 boot_vib_ms;
+	u8  boot_cat_anim;
+	u8  title_glow;
+#define NOVALK_COINS_UNLIMITED 9999u
+	u16 coins_total __attribute__((packed));
+	u8  key_pwr_volup;
+	u8  key_pwr_voldn;
+	u8  key_pwr_both;
+	u8  key_pwr;
+	u8  key_pwr_dangerous;
 };
+
+#define NOVALK_BOOT_VIB_MS_DEF	90
+#define NOVALK_BOOT_VIB_MS_MIN	10
+#define NOVALK_BOOT_VIB_MS_MAX	300
+#define NOVALK_BOOT_VIB_LEVEL_MIN	15
+
+static inline int novalk_boot_vib_level_eff(const struct novalk_prefs *p)
+{
+	int v = p->boot_vib_level ? p->boot_vib_level : p->haptic_level;
+
+	if (v <= 0)
+		return 0;
+	if (v < NOVALK_BOOT_VIB_LEVEL_MIN)
+		v = NOVALK_BOOT_VIB_LEVEL_MIN;
+	if (v > 100)
+		v = 100;
+	return v;
+}
+
+static inline int novalk_boot_vib_ms_eff(const struct novalk_prefs *p)
+{
+	int v = p->boot_vib_ms ? p->boot_vib_ms : NOVALK_BOOT_VIB_MS_DEF;
+
+	if (v < NOVALK_BOOT_VIB_MS_MIN)
+		v = NOVALK_BOOT_VIB_MS_MIN;
+	if (v > NOVALK_BOOT_VIB_MS_MAX)
+		v = NOVALK_BOOT_VIB_MS_MAX;
+	return v;
+}
+
+static inline int novalk_cat_anim_enabled(const struct novalk_prefs *p)
+{
+	return p->boot_cat_anim != NOVALK_CAT_ANIM_OFF;
+}
+
+static inline int novalk_glow_enabled(const struct novalk_prefs *p)
+{
+	return p->title_glow != NOVALK_GLOW_OFF;
+}
 
 void lockstore_get_prefs(struct novalk_prefs *out);
 int  lockstore_save_prefs(const struct novalk_prefs *in);

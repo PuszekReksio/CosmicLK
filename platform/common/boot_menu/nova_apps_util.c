@@ -18,7 +18,7 @@ extern kal_bool pmic_chrdet_status(void);
 static void util_frame_bg(const char *title, struct nova_rect *back_btn, int touch_ok)
 {
 	const struct nova_theme *t = gfx_theme();
-	int hy = NOVA_STATUS_BAR_H + 14;
+	int hy = gfx_status_bar_h() + 14;
 
 	gfx_draw_wallpaper();
 	gfx_draw_status_bar(NULL, touch_ok);
@@ -29,10 +29,13 @@ static void util_frame_bg(const char *title, struct nova_rect *back_btn, int tou
 	back_btn->h = 56;
 	gfx_draw_glass_panel(back_btn, 18, 175, 0);
 	gfx_draw_icon(ICON_BACK, back_btn->x + 28, back_btn->y + back_btn->h / 2, 22, t->accent);
-	gfx_draw_text(back_btn->x + 48, back_btn->y + 12, 2, 0xFFFFFF, "BACK");
+	gfx_draw_text_fit_left(back_btn->x + 48, back_btn->y + back_btn->h / 2,
+			      back_btn->x + back_btn->w - 8 - (back_btn->x + 48),
+			      2, 0xFFFFFF, "BACK");
 
-	gfx_draw_text_shadow(gfx_width() / 2 - gfx_text_width(3, title) / 2 + 44,
-			     hy + 5, 3, 0xFFFFFF, title);
+	gfx_draw_text_fit_center(gfx_width() / 2, hy + 5,
+				 gfx_width() - 2 * (back_btn->x + back_btn->w + 12),
+				 3, 0xFFFFFF, 1, title);
 }
 
 static int util_back(int ev, int x, int y, const struct nova_rect *back_btn)
@@ -934,14 +937,28 @@ static void power_exec(int idx)
 {
 	int i;
 
-	nova_haptic_confirm();
-	nova_haptic_stop();
-
 	if (idx == 3) {
+		nova_haptic_confirm();
 		Set_Clr_RTC_PDN1_bit13(false);
 		Set_RTC_Recovery_Mode(false);
 		mtk_arch_reset(1);
 		return;
+	}
+
+	{
+		struct novalk_prefs p;
+		int bv_ms, bv_lvl;
+		ulong t0;
+
+		lockstore_get_prefs(&p);
+		bv_ms = novalk_boot_vib_ms_eff(&p);
+		bv_lvl = novalk_boot_vib_level_eff(&p);
+		t0 = get_timer(0);
+		nova_haptic_pulse_ex(bv_ms, bv_lvl);
+		while (get_timer(t0) < (ulong)bv_ms) {
+			nova_haptic_service();
+			mdelay(10);
+		}
 	}
 
 	rtc_bbpu_power_down();

@@ -285,6 +285,10 @@ int dram_init(void)
 				case BOOT_TAG_EMI_INFO:
 					memcpy(&(g_boot_arg->emi_info), &(tags->u.emi_info), sizeof(emi_info_t));
 					break;
+				case BOOT_TAG_PL_VERSION:
+					memcpy(g_boot_arg->pl_version, tags->u.pl_version.pl_version,
+					       sizeof(g_boot_arg->pl_version));
+					break;
 				case BOOT_TAG_IMGVER_INFO:
 					g_boot_arg->pl_imgver_status = tags->u.imgver_info.pl_imgver_status;
 					break;
@@ -650,6 +654,8 @@ void platform_init(void)
 #if defined(USE_DTB_NO_DWS) && !defined(MACH_FPGA)
 	mt_gpio_set_default();
 #endif  // defined(USE_DTB_NO_DWS) && !defined(MACH_FPGA)
+
+	mtk_keys_early_latch();
 
 #ifndef MACH_FPGA
 	PROFILING_START("led init");

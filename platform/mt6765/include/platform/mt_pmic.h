@@ -90,6 +90,7 @@ extern int pmic_detect_powerkey(void);
 extern U32 pmic_init (void);
 extern bool is_isense_supported(void);
 extern int pmic_get_auxadc_value(PMIC_AUXADC_LIST list);
+extern int pmic_get_chip_temp_c(void);
 extern int get_bat_sense_volt(int times);
 extern int get_i_sense_volt(int times);
 extern int get_charger_volt(int times);

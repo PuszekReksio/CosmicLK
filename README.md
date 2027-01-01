@@ -45,7 +45,7 @@ On Ubuntu / WSL:
 make rmx2180 TOOLCHAIN_PREFIX=~/gcc-toolchain/bin/arm-linux-androideabi-
 ```
 
-Outputs land in `build-borag/` and `build-rmx2180/`. The project/CI artifact set is `lk.img`, `lk-bin.img`, `lk-dtb.img`, `lk-no-mtk-header.bin`, `lk-verified.img` and `lk-sign.img` (CI publishes all six). Without MediaTek signing keys, the local `build-borag/` produces `lk.img`, `lk-bin.img`, `lk-dtb.img` and `lk-no-mtk-header.bin`; signing fails at `scripts/sign/SignTool.pl` and `lk-verified.img`/`lk-sign.img` are not produced. That signing failure is expected and tolerated by `scripts/build_borag.sh` and CI, which require `lk-bin.img`.
+Outputs land in `build-borag/` and `build-rmx2180/`. The project/CI artifact set is `lk.img`, `lk-bin.img`, `lk-dtb.img`, `lk-no-mtk-header.bin`, `lk-verified.img` and `lk-sign.img` (CI publishes all six). Signing keys live in `certs/`; `scripts/sign/SignTool.pl` signs in two layers (`SignTool_2048` → `lk-verified.img`, then `SignTool.sh` → `lk-sign.img`). Those 32-bit MTK tools must be executable — they are stored in git as 100755 and the build/CI scripts also `chmod +x` them (the historical `SignTool.pl` failure was the missing exec bit, not missing keys). Cryptographically valid signing does not prove the device preloader accepts `lk-sign.img`; the proven flashable artifact remains `lk.img`.
 
 ### FocalTech FT8006S bring-up
 

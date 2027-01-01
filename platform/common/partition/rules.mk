@@ -9,6 +9,11 @@ OBJS += $(LOCAL_DIR)/part_internal_wrapper.o \
 
 ifeq ($(MTK_PARTITION_COMMON), yes)
 OBJS += $(LOCAL_DIR)/env.o $(LOCAL_DIR)/efi.o
+ifeq ($(MTK_EMMC_SUPPORT),yes)
+OBJS += $(LOCAL_DIR)/lp_partition.o
+else ifeq ($(MTK_UFS_SUPPORT),yes)
+OBJS += $(LOCAL_DIR)/lp_partition.o
+endif
 ifeq ($(MTK_POWER_ON_WP),yes)
 ifeq ($(MTK_EMMC_SUPPORT),yes)
 OBJS +=$(LOCAL_DIR)/partition_wp.o

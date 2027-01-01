@@ -9,6 +9,7 @@ on:
 jobs:
   lk-build:
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -29,13 +30,14 @@ jobs:
     - name: Fix scripts permissions
       run: |
         # Ensure mkimage and all shell scripts are executable to prevent Error 126
-        chmod +x scripts/mkimage
+        chmod +x scripts/mkimage scripts/sign/SignTool scripts/sign/SignTool_2048
         find scripts/ -type f -name "*.sh" -exec chmod +x {} +
 
     - name: Install Python 2
+      timeout-minutes: 5
       run: |
-        sudo apt-get update
-        sudo apt-get install -y python2
+        sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update -qq
+        sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends python2
         sudo ln -sf /usr/bin/python2 /usr/local/bin/python
 
     - name: Cache GCC toolchain

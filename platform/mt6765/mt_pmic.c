@@ -35,6 +35,7 @@
 #include <platform/mt_rtc.h>
 #include <platform/mt_gpt.h>
 #include <platform/mt_pmic_wrap_init.h>
+#include <platform/timer.h>
 #include <platform/primary_display.h>
 #include <printf.h>
 #include <platform/upmu_hw.h>
@@ -351,6 +352,8 @@ U32 pmic_init (void)
 
 	dprintf(INFO, "[pmic_init] LK Start..................\n");
 	dprintf(INFO, "[pmic_init] MT6357 CHIP Code = 0x%x\n", get_pmic_chip_version());
+	/* LK-only 4400 mV battery CV cap (VBAT_CV_VTH index 21). */
+	pmic_set_register_value(PMIC_RG_VBAT_CV_VTH, 21);
 	/*pmic_auxadc_debug(2);*/
 
 	dprintf(INFO, "[pmic_init] Done\n");
@@ -488,6 +491,69 @@ int pmic_get_auxadc_value(PMIC_AUXADC_LIST list)
 	dprintf(INFO, "[%s] reg_val = 0x%x, adc_result = %d\n",
 			__func__, reg_val, adc_result);
 	return adc_result;
+}
+
+static int pmic_chip_temp_read(void)
+{
+	int o_vts, degc_cali, adc_cali_en, o_slope, o_slope_sign, id;
+	long long factor, slope1, slope2, vbe_t, intercept, t_mc;
+	int mv, c;
+
+	o_vts = pmic_get_register_value(PMIC_AUXADC_EFUSE_O_VTS);
+	degc_cali = pmic_get_register_value(PMIC_AUXADC_EFUSE_DEGC_CALI);
+	adc_cali_en = pmic_get_register_value(PMIC_AUXADC_EFUSE_ADC_CALI_EN);
+	o_slope = pmic_get_register_value(PMIC_AUXADC_EFUSE_O_SLOPE);
+	o_slope_sign = pmic_get_register_value(PMIC_AUXADC_EFUSE_O_SLOPE_SIGN);
+	id = pmic_get_register_value(PMIC_AUXADC_EFUSE_ID);
+
+	if (id == 0)
+		o_slope = 0;
+	if (adc_cali_en == 0) {
+		o_vts = 1600;
+		degc_cali = 50;
+		o_slope = 0;
+		o_slope_sign = 0;
+	}
+	if (degc_cali < 38 || degc_cali > 60)
+		degc_cali = 53;
+
+	mv = pmic_get_auxadc_value(AUXADC_LIST_CHIP_TEMP);
+	if (mv <= 0 || mv >= 1800)
+		return -1000;
+
+	factor = 1681;
+	slope1 = 100LL * 1000 * 10;
+	if (o_slope_sign == 0)
+		slope2 = -(factor + o_slope);
+	else
+		slope2 = -(factor - o_slope);
+	vbe_t = (-1LL) * ((((long long)o_vts * 1800) / 4096)) * 1000;
+	if (o_slope_sign == 0)
+		intercept = (vbe_t * 1000) / (-(factor + (long long)o_slope * 10));
+	else
+		intercept = (vbe_t * 1000) / (-(factor - (long long)o_slope * 10));
+	intercept += (long long)degc_cali * (1000 / 2);
+	t_mc = intercept + (slope1 * mv) / slope2;
+	c = t_mc >= 0 ? (int)((t_mc + 500) / 1000)
+		      : (int)((t_mc - 500) / 1000);
+	if (c < -40 || c > 150)
+		return -1000;
+	return c;
+}
+
+int pmic_get_chip_temp_c(void)
+{
+	static int cached;
+	static int valid;
+	static ulong last;
+	ulong now = get_timer(0);
+
+	if (valid && now - last < 2000)
+		return cached;
+	last = now;
+	valid = 1;
+	cached = pmic_chip_temp_read();
+	return cached;
 }
 
 int get_bat_sense_volt(int times)

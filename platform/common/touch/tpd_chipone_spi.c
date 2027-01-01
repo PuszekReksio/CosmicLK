@@ -25,6 +25,17 @@
 #include <spi.h>
 #include "tpd_chipone.h"
 #include "tpd_chipone_fw.h"
+#include "tpd_chipone_fw_boe.h"
+
+extern const char *mt_disp_get_lcm_id(void);
+
+/* The BOE panel uses a different ICNL9911C firmware than the DJ panel. */
+static int cts_panel_is_boe(void)
+{
+	const char *lcm = mt_disp_get_lcm_id();
+
+	return !(lcm && strcmp(lcm, "ontim_icnl9911c_hdplus_dsi_vdo_dj") == 0);
+}
 
 #define CTS_SPI_REG_BASE	0x11012000	/* spi2 */
 #define CTS_SPI_SPEED_HZ	4000000
@@ -309,8 +320,20 @@ static void cts_reset(void)
 static int cts_load_firmware(void)
 {
 	static const u8 magic[] = { 0xCC, 0x33, 0x55, 0x5A };
-	u32 hwid, mode, crc;
+	const u8 *fw;
+	u32 fw_size, fw_crc, hwid, mode, crc;
+	int boe = cts_panel_is_boe();
 	int i;
+
+	if (boe) {
+		fw = cts_fw_boe;
+		fw_size = CTS_BOE_FW_SIZE;
+		fw_crc = CTS_BOE_FW_CRC;
+	} else {
+		fw = cts_fw;
+		fw_size = CTS_FW_SIZE;
+		fw_crc = CTS_FW_CRC;
+	}
 
 	DIAG.stage = TPD_STAGE_RESET;
 	cts_reset();
@@ -332,13 +355,15 @@ static int cts_load_firmware(void)
 	cts_prog_writeb(CTS_HW_REG_RESET_CFG, 0xFB);
 	mdelay(2);
 
-	if (cts_prog_writel(0x00FFFC, CTS_FW_CRC) ||
-	    cts_prog_writel(0x00FFF8, CTS_FW_SIZE) ||
-	    cts_prog_write(0, cts_fw, CTS_FW_SIZE))
+	dprintf(CRITICAL, "tpd: icnl9911c loading %s firmware (%u bytes)\n",
+		boe ? "boe" : "dj", fw_size);
+	if (cts_prog_writel(0x00FFFC, fw_crc) ||
+	    cts_prog_writel(0x00FFF8, fw_size) ||
+	    cts_prog_write(0, fw, fw_size))
 		return -1;
 
 	cts_prog_writel(CTS_SF_SRAM_ADDR, 0);
-	cts_prog_writel(CTS_SF_DATA_LENGTH, CTS_FW_SIZE);
+	cts_prog_writel(CTS_SF_DATA_LENGTH, fw_size);
 	cts_prog_writeb(CTS_SF_SRAM_CRC_START, 1);
 	for (i = 0; i < 1000; i++) {
 		mdelay(1);
@@ -347,13 +372,13 @@ static int cts_load_firmware(void)
 	}
 	crc = cts_prog_read(CTS_SF_CRC_RESULT, 4);
 	dprintf(CRITICAL, "tpd: icnl9911c ram crc %08x want %08x\n",
-		crc, CTS_FW_CRC);
-	if (crc != CTS_FW_CRC)
+		crc, fw_crc);
+	if (crc != fw_crc)
 		return -1;
 
 	cts_prog_writel(0x015FF0, 0xCC33555A);
-	cts_prog_writel(0x015FF8, CTS_FW_CRC);
-	cts_prog_writel(0x015FFC, CTS_FW_SIZE);
+	cts_prog_writel(0x015FF8, fw_crc);
+	cts_prog_writel(0x015FFC, fw_size);
 	if (cts_prog_writeb(CTS_HW_REG_BOOT_MODE, CTS_MODE_SRAM))
 		return -1;
 	mdelay(30);
@@ -396,14 +421,15 @@ int chipone_spi_tpd_probe(u32 *product_id)
 	}
 
 	/*
-	 * Stock borag LK never touches SPI2: the ICNL9911C is already running
-	 * factory-calibrated firmware loaded by the preloader/LCM init (which
-	 * pulses LCM_TP_RST_GPIO).  Downloading cts_fw here overwrites that
-	 * calibration and shifts the touch coordinates, so only attach to the
-	 * running controller.  Fall back to firmware download if it is silent.
+	 * The controller has no flash, so load the firmware matching the
+	 * detected panel into SRAM on every LK boot.  Uploading the DJ image
+	 * on a BOE panel shifts Y cyclically by -294 px; the old cold-boot
+	 * fallback did exactly that.
 	 */
 	for (attempt = 1; attempt <= CTS_RETRY; attempt++) {
 		DIAG.attempts = attempt;
+		if (cts_load_firmware())
+			continue;
 
 		/* an all-zero reply has a valid CRC, so check the content */
 		id[0] = id[1] = ver[0] = ver[1] = 0;
@@ -412,12 +438,11 @@ int chipone_spi_tpd_probe(u32 *product_id)
 			fwid = ((u32)id[0] << 8) | id[1];
 			if (fwid || ver[0] || ver[1]) {
 				dprintf(CRITICAL,
-					"tpd: icnl9911c attached id %04x fw %02x%02x\n",
+					"tpd: icnl9911c ready id %04x fw %02x%02x\n",
 					fwid, ver[1], ver[0]);
 				break;
 			}
 		}
-		cts_load_firmware();
 	}
 
 	DIAG.id = fwid;

@@ -258,6 +258,13 @@ static void lcm_init_power(void)
 	mt_set_gpio_pull_select(GPIO162, GPIO_PULL_UP);
 	mt_set_gpio_smt(GPIO162, 1);
 
+	/* Full panel power cycle: Android can leave bias/panel wedged. */
+	lcm_gpio_out(LCM_TP_RST_GPIO, 0);
+	lcm_gpio_out(LCM_RST_GPIO, 0);
+	lcm_gpio_out(LCM_BIAS_ENP_GPIO, 0);
+	lcm_gpio_out(LCM_BIAS_ENN_GPIO, 0);
+	MDELAY(20);
+
 	lcm_gpio_out(LCM_TP_RST_GPIO, 1);
 	lcm_gpio_out(LCM_BIAS_ENP_GPIO, 1);
 	MDELAY(2);
@@ -266,6 +273,20 @@ static void lcm_init_power(void)
 
 	bias_write_byte(0x00, 0x14);
 	bias_write_byte(0x01, 0x12);
+}
+
+static void lcm_init(void);
+
+/* display-test hooks for fastboot oem commands */
+void borag_lcm_dj_bias_write(unsigned char reg, unsigned char val)
+{
+	bias_write_byte(reg, val);
+}
+
+void borag_lcm_dj_reinit(void)
+{
+	lcm_init_power();
+	lcm_init();
 }
 
 static void lcm_suspend_power(void)

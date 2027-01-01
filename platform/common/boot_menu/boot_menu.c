@@ -9,6 +9,7 @@
 */
 /* MediaTek Inc. (C) 2019. All rights reserved. */
 
+#include <stdlib.h>
 #include <compiler.h>
 #include <debug.h>
 #include <err.h>
@@ -20,6 +21,7 @@
 #include <platform/mtk_key.h>
 #include <platform/mt_leds.h>
 #include <platform/mt_gpt.h>
+#include <platform/mt_pmic.h>
 #include <platform/mt_rtc.h>
 #include <platform/mtk_wdt.h>
 #include <platform/timer.h>
@@ -35,6 +37,9 @@
 #include "nova_input.h"
 
 extern kal_bool pmic_chrdet_status(void);
+extern void mt_set_serial_num(void);
+extern int mtk_wdt_boot_check(void);
+extern bool rtc_2sec_boot_check(void);
 
 struct boot_menu_entry {
 	u8 boot_mode;
@@ -80,6 +85,20 @@ static const struct dock_item g_dock[4] = {
 static int g_w, g_h;
 static int g_touch_ok;
 static struct nova_rect g_cards[BOOT_MENU_ENTRIES];
+static u32 *g_shine_bg;
+static int g_shine_idx = -1, g_shine_dirty, g_shine_alloc;
+static u32 g_shine_last_idx;
+static u32 g_timeout_last_idx;
+static u32 *g_card_bg[BOOT_MENU_ENTRIES];
+static int g_card_bg_valid[BOOT_MENU_ENTRIES];
+static int g_card_bg_alloc;
+static u32 *g_timer_bg;
+static int g_timer_bg_valid, g_timer_bg_alloc;
+#define MENU_TRANS_MS	180u
+#define SHINE_PERIOD_MS	2600u
+#define SHINE_SWEEP_MS	1100u
+#define SHINE_HALF_W	110
+#define SHINE_PEAK_A	100
 static struct nova_rect g_dock_panel;
 static struct nova_rect g_dock_btn[4];
 static int g_brand_y, g_timer_y, g_hint_y;
@@ -92,7 +111,7 @@ static void menu_layout(void)
 	g_w = gfx_width();
 	g_h = gfx_height();
 
-	g_brand_y = NOVA_STATUS_BAR_H + 34;
+	g_brand_y = gfx_status_bar_h() + 34;
 
 	cw = g_w - 64;
 	if (cw > 656)
@@ -134,11 +153,16 @@ static void menu_layout(void)
 static void menu_power_off(void)
 {
 	int i;
+	struct novalk_prefs p;
 
-	nova_haptic_stop();
 	gfx_clear_bg();
 	gfx_draw_text_center(g_w / 2, g_h / 2 - 24, 3, gfx_theme()->text, "POWERING OFF...");
 	gfx_present_full();
+
+	lockstore_get_prefs(&p);
+	nova_haptic_set_enabled(p.haptics);
+	nova_haptic_set_level(p.haptic_level);
+	{ int bv_ms = novalk_boot_vib_ms_eff(&p); int bv_lvl = novalk_boot_vib_level_eff(&p); if (p.boot_vib != NOVALK_BOOT_VIB_OFF && p.haptics && bv_lvl > 0) { nova_haptic_pulse_ex(bv_ms, bv_lvl); { ulong t0 = get_timer(0); while (get_timer(t0) < (ulong)bv_ms) { nova_haptic_service(); mdelay(10); } } nova_haptic_stop(); } }
 
 	rtc_bbpu_power_down();
 	for (i = 0; i < 10; i++) {
@@ -149,7 +173,7 @@ static void menu_power_off(void)
 	mtk_arch_reset(0);
 }
 
-static void menu_draw_card(int idx, int selected)
+static void menu_draw_card_amt(int idx, int amt)
 {
 	const struct nova_theme *t = gfx_theme();
 	const struct nova_rect *r = &g_cards[idx];
@@ -158,20 +182,123 @@ static void menu_draw_card(int idx, int selected)
 	int iy = r->y + (r->h - isz) / 2;
 	int tx = ix + isz + 28;
 	int ty = r->y + 34;
+	u32 fill_col = gfx_lerp_color(0x0B1324, t->surface_sel, amt, 255);
 
-	gfx_draw_glass_panel(r, 28, selected ? 205 : 148, selected);
-	if (selected)
-		gfx_fill_rrect(r->x + 8, r->y + 34, 6, r->h - 68, 3, t->accent);
+	gfx_draw_shadow(r->x, r->y, r->w, r->h, 28, 5 + 2 * amt / 255);
+	gfx_fill_rrect_alpha(r->x, r->y, r->w, r->h, 28, fill_col,
+			     (u8)(148 + 57 * amt / 255));
+	gfx_fill_rrect_alpha(r->x + 2, r->y + 2, r->w - 4, r->h / 3, 26,
+			     0xFFFFFF, 16);
+	gfx_stroke_rrect(r->x, r->y, r->w, r->h, 28, amt > 128 ? 2 : 1,
+			 gfx_lerp_color(0x5B7399, t->accent, amt, 255));
+	if (amt)
+		gfx_fill_rrect_alpha(r->x + 8, r->y + 34, 6, r->h - 68, 3,
+				     t->accent, (u8)amt);
 
 	gfx_draw_app_icon(ix, iy, isz, ui_entry[idx].icon,
 			  ui_entry[idx].c_top, ui_entry[idx].c_bot, 0);
 
 	gfx_draw_text_shadow(tx, ty, 3, 0xFFFFFF, ui_entry[idx].label);
-	gfx_draw_text(tx, ty + 56, 2, selected ? t->accent : t->text_dim,
+	gfx_draw_text(tx, ty + 56, 2,
+		      gfx_lerp_color(t->text_dim, t->accent, amt, 255),
 		      ui_entry[idx].desc);
 
-	if (selected)
-		gfx_draw_icon(ICON_CHEVRON, r->x + r->w - 34, r->y + r->h / 2, 26, t->accent);
+	gfx_draw_icon(ICON_CHEVRON, r->x + r->w - 34, r->y + r->h / 2, 26,
+		      gfx_lerp_color(fill_col, t->accent, amt, 255));
+}
+
+static void menu_draw_card(int idx, int selected)
+{
+	menu_draw_card_amt(idx, selected ? 255 : 0);
+}
+
+static void menu_card_expanded(int idx, struct nova_rect *er)
+{
+	const struct nova_rect *r = &g_cards[idx];
+
+	er->x = r->x - 8;
+	er->y = r->y - 8;
+	er->w = r->w + 16;
+	er->h = r->h + 24;
+}
+
+static void menu_timer_expanded(struct nova_rect *er)
+{
+	er->x = g_cards[0].x - 8;
+	er->y = g_timer_y - 8;
+	er->w = g_cards[0].w + 16;
+	er->h = 96;
+}
+
+static void menu_card_bg_capture(int idx)
+{
+	struct nova_rect er;
+	int need;
+
+	menu_card_expanded(idx, &er);
+	need = er.w * er.h;
+	if (!g_card_bg[idx] || need > g_card_bg_alloc) {
+		if (need > g_card_bg_alloc) {
+			int i;
+
+			for (i = 0; i < BOOT_MENU_ENTRIES; i++) {
+				free(g_card_bg[i]);
+				g_card_bg[i] = NULL;
+				g_card_bg_valid[i] = 0;
+			}
+			g_card_bg_alloc = 0;
+		}
+		if (!g_card_bg[idx]) {
+			g_card_bg[idx] = (u32 *)malloc((size_t)need * 4u);
+			if (!g_card_bg[idx]) {
+				g_card_bg_valid[idx] = 0;
+				return;
+			}
+			g_card_bg_alloc = need;
+		}
+	}
+	gfx_save_rect(er.x, er.y, er.w, er.h, g_card_bg[idx]);
+	g_card_bg_valid[idx] = 1;
+}
+
+static void menu_timer_bg_capture(void)
+{
+	struct nova_rect er;
+	int need;
+
+	menu_timer_expanded(&er);
+	need = er.w * er.h;
+	if (!g_timer_bg || need > g_timer_bg_alloc) {
+		free(g_timer_bg);
+		g_timer_bg = NULL;
+		g_timer_bg_valid = 0;
+		g_timer_bg_alloc = 0;
+		g_timer_bg = (u32 *)malloc((size_t)need * 4u);
+		if (!g_timer_bg)
+			return;
+		g_timer_bg_alloc = need;
+	}
+	gfx_save_rect(er.x, er.y, er.w, er.h, g_timer_bg);
+	g_timer_bg_valid = 1;
+}
+
+static void menu_shine_snapshot(int idx)
+{
+	const struct nova_rect *r;
+
+	if (idx < 0 || idx >= BOOT_MENU_ENTRIES)
+		return;
+	r = &g_cards[idx];
+	if (!g_shine_bg) {
+		g_shine_bg = (u32 *)malloc((size_t)r->w * (size_t)r->h * 4u);
+		if (g_shine_bg)
+			g_shine_alloc = r->w * r->h;
+	}
+	if (g_shine_bg && r->w * r->h <= g_shine_alloc) {
+		gfx_save_rect(r->x, r->y, r->w, r->h, g_shine_bg);
+		g_shine_idx = idx;
+		g_shine_dirty = 0;
+	}
 }
 
 static void menu_draw_dock(int power_armed)
@@ -194,14 +321,14 @@ static void menu_draw_dock(int power_armed)
 }
 
 static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int timeout_tot_ms,
-			  int show_diag)
+			  int show_diag, int auto_boot_dest)
 {
 	const struct nova_theme *t = gfx_theme();
 	int nova_w, lk_w, x, i;
 	int pw, nw, cx;
 
 	gfx_draw_wallpaper();
-	gfx_draw_status_bar("BOOTLOADER", g_touch_ok);
+	gfx_draw_status_bar(NULL, g_touch_ok);
 
 	nova_w = gfx_text_width(5, COSMICLK_BRAND_A);
 	lk_w = gfx_text_width(5, COSMICLK_BRAND_B);
@@ -209,6 +336,7 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 	gfx_draw_text_shadow(x, g_brand_y, 5, t->accent, COSMICLK_BRAND_A);
 	gfx_draw_text_shadow(x + nova_w, g_brand_y, 5, 0xFFFFFF, COSMICLK_BRAND_B);
 	gfx_draw_star_accent(x + nova_w + lk_w + 18, g_brand_y + 34, 14, t->accent);
+	gfx_glow_begin(x + nova_w + lk_w + 18, g_brand_y + 34, 1);
 
 	gfx_draw_pill((g_w - 420) / 2, g_brand_y + 92, 420, 42,
 		      0x142038, 0xE2ECFF, COSMICLK_DEVICE, 2);
@@ -222,7 +350,14 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 	gfx_fill_hgrad((g_w - 160) / 2, g_brand_y + 194, 160, 4, t->accent, 0x8B5CF6);
 
 	for (i = 0; i < BOOT_MENU_ENTRIES; i++)
+		menu_card_bg_capture(i);
+
+	for (i = 0; i < BOOT_MENU_ENTRIES; i++)
 		menu_draw_card(i, i == select);
+
+	menu_shine_snapshot(select);
+
+	menu_timer_bg_capture();
 
 	if (timeout_tot_ms > 0 && timeout_rem_ms > 0) {
 		char tb[48];
@@ -231,7 +366,10 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 		struct nova_rect tr = { g_cards[0].x, g_timer_y, g_cards[0].w, 72 };
 
 		gfx_draw_glass_panel(&tr, 20, 145, 0);
-		snprintf(tb, sizeof(tb), "Auto-booting System in %ds", sec);
+		snprintf(tb, sizeof(tb), "%s %ds",
+			 nova_tr(auto_boot_dest == NOVALK_AUTOBOOT_FASTBOOT ?
+				 "Auto-booting Fastboot in" :
+				 "Auto-booting System in"), sec);
 		gfx_draw_text_center(g_w / 2, tr.y + 12, 2, 0xFFFFFF, tb);
 		gfx_draw_progress(tr.x + 28, tr.y + 50, tr.w - 56, 10, pct,
 				  t->border, t->accent);
@@ -258,6 +396,225 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 #endif
 }
 
+static void menu_shine_clean(const struct nova_rect *r)
+{
+	gfx_restore_rect(r->x, r->y, r->w, r->h, g_shine_bg);
+	gfx_present();
+	g_shine_dirty = 0;
+}
+
+static void menu_shine_tick(int select)
+{
+	struct novalk_prefs prefs;
+	const struct nova_rect *r;
+	unsigned long ph = 0;
+	int a_peak, cx, y;
+
+	if (!g_shine_bg || g_shine_idx != select ||
+	    select < 0 || select >= BOOT_MENU_ENTRIES)
+		return;
+	r = &g_cards[select];
+
+	lockstore_get_prefs(&prefs);
+	if (!novalk_glow_enabled(&prefs)) {
+		if (g_shine_dirty)
+			menu_shine_clean(r);
+		return;
+	}
+	if (!gfx_frame_due(&g_shine_last_idx))
+		return;
+
+	ph = get_timer(0) % SHINE_PERIOD_MS;
+	if (ph >= SHINE_SWEEP_MS) {
+		if (g_shine_dirty)
+			menu_shine_clean(r);
+		return;
+	}
+
+	if (ph < 180)
+		a_peak = (int)ph * 255 / 180 * SHINE_PEAK_A / 255;
+	else if (ph > 900)
+		a_peak = (int)(SHINE_SWEEP_MS - ph) * 255 / 200 * SHINE_PEAK_A / 255;
+	else
+		a_peak = SHINE_PEAK_A;
+	if (a_peak == 0) {
+		if (g_shine_dirty)
+			menu_shine_clean(r);
+		return;
+	}
+
+	cx = (r->x - 158) + (r->w + 316) * (int)ph / (int)SHINE_SWEEP_MS;
+
+	gfx_restore_rect(r->x, r->y, r->w, r->h, g_shine_bg);
+	for (y = r->y; y < r->y + r->h; y++) {
+		int row_cx = cx + (y - (r->y + r->h / 2)) / 2;
+		int t = y - r->y;
+		int b = r->y + r->h - 1 - y;
+		int m = t < b ? t : b;
+		int ins, s;
+
+		if (m > 28)
+			m = 28;
+		ins = 28 - m;
+		if (ins < 0)
+			ins = 0;
+
+		for (s = -SHINE_HALF_W; s < SHINE_HALF_W; s += 16) {
+			int d = s + 8;
+			int a, x0, x1;
+
+			if (d < 0)
+				d = -d;
+			a = a_peak * (SHINE_HALF_W - d) * (SHINE_HALF_W - d) /
+			    (SHINE_HALF_W * SHINE_HALF_W);
+			x0 = row_cx + s;
+			if (x0 < r->x + ins)
+				x0 = r->x + ins;
+			x1 = row_cx + s + 16;
+			if (x1 > r->x + r->w - ins)
+				x1 = r->x + r->w - ins;
+			if (a > 0 && x1 > x0)
+				gfx_fill_rect_alpha(x0, y, x1 - x0, 1,
+						    0xFFFFFF, (u8)a);
+		}
+	}
+	gfx_present();
+	g_shine_dirty = 1;
+}
+
+static void menu_trans_paint_pair(int from, int to, int amt_from, int amt_to)
+{
+	struct nova_rect er;
+
+	if (from >= 0 && from < BOOT_MENU_ENTRIES && g_card_bg_valid[from]) {
+		menu_card_expanded(from, &er);
+		gfx_restore_rect(er.x, er.y, er.w, er.h, g_card_bg[from]);
+	}
+	menu_draw_card_amt(from, amt_from);
+	if (to >= 0 && to < BOOT_MENU_ENTRIES && g_card_bg_valid[to]) {
+		menu_card_expanded(to, &er);
+		gfx_restore_rect(er.x, er.y, er.w, er.h, g_card_bg[to]);
+	}
+	menu_draw_card_amt(to, amt_to);
+}
+
+static void menu_trans_land(int from, int to, int snapshot)
+{
+	menu_trans_paint_pair(from, to, 0, 255);
+	gfx_present();
+	if (snapshot)
+		menu_shine_snapshot(to);
+}
+
+static void menu_trans_begin(int from, int to, int erase_timer,
+			     int *trans_active, int *trans_from, int *trans_to,
+			     ulong *trans_start, u32 *trans_last_idx)
+{
+	if (*trans_active)
+		menu_trans_land(*trans_from, *trans_to, 0);
+	if (erase_timer && g_timer_bg_valid) {
+		struct nova_rect er;
+
+		menu_timer_expanded(&er);
+		gfx_restore_rect(er.x, er.y, er.w, er.h, g_timer_bg);
+	}
+	*trans_from = from;
+	*trans_to = to;
+	*trans_start = get_timer(0);
+	*trans_last_idx = gfx_frame_index();
+	*trans_active = 1;
+}
+
+static void novalk_boot_vib(const struct novalk_prefs *p)
+{
+	nova_haptic_set_enabled(p->haptics);
+	nova_haptic_set_level(p->haptic_level);
+	/* stock power-on vibration; skip on warm reboots */
+	{ int bv_lvl = novalk_boot_vib_level_eff(p); int bv_ms = novalk_boot_vib_ms_eff(p); if (p->boot_vib != NOVALK_BOOT_VIB_OFF && p->haptics && bv_lvl > 0 && !rtc_2sec_boot_check() && mtk_wdt_boot_check() == WDT_NOT_WDT_REBOOT) { nova_haptic_pulse_ex(bv_ms, bv_lvl); mdelay(bv_ms); nova_haptic_service(); } }
+}
+
+int novalk_combo_direct_boot;
+
+int novalk_combo_apply(void)
+{
+	struct novalk_prefs prefs;
+	key_combo_t combo;
+	u8 act;
+
+	lockstore_init();
+	lockstore_get_prefs(&prefs);
+	combo = mtk_detect_boot_combo(300);
+	/* Cold-boot synthesis: a cold boot always involved a Power press
+	 * (that's how the device turned on; PL reports BR_POWER_KEY), but
+	 * the user may have released Power during preloader, before any LK
+	 * sampling. Charger presence substitutes for the Power press here:
+	 * the user may insert the charger and hold a Vol combo without
+	 * ever pressing Power, or PL reports BR_USB on charger boots.
+	 * Promotion only fires on VOL_UP/VOL_DOWN/VOL_BOTH, so KEYC_NONE
+	 * (plain charger boot, no combo) is never promoted and still falls
+	 * through to KPOC charging mode. Promoted combos with prefs action
+	 * NONE/MENU still return -1/-2 through the act switch below
+	 * (legacy preserved for NONE). */
+	if ((g_boot_arg != NULL && g_boot_arg->boot_reason == BR_POWER_KEY) ||
+	    upmu_is_chr_det() == KAL_TRUE) {
+		if (combo == KEYC_VOL_UP)
+			combo = KEYC_PWR_VOL_UP;
+		else if (combo == KEYC_VOL_DOWN)
+			combo = KEYC_PWR_VOL_DOWN;
+		else if (combo == KEYC_VOL_BOTH)
+			combo = KEYC_PWR_VOL_BOTH;
+	}
+	/* Dangerous Power-alone remap: cold boot always involved a Power
+	 * press, but it may have been released during preloader. Synthesize
+	 * KEYC_POWER only from BR_POWER_KEY -- deliberately NOT from
+	 * upmu_is_chr_det(): a plain charger insert (KEYC_NONE + BR_USB)
+	 * must still reach KPOC charging boot. VOL-only promotion above
+	 * already ran, so a held Vol still wins via its PWR_VOL_* prefs. */
+	if (prefs.key_pwr_dangerous && combo == KEYC_NONE &&
+	    g_boot_arg != NULL && g_boot_arg->boot_reason == BR_POWER_KEY)
+		combo = KEYC_POWER;
+	switch (combo) {
+	case KEYC_PWR_VOL_UP:
+		act = prefs.key_pwr_volup;
+		break;
+	case KEYC_PWR_VOL_DOWN:
+		act = prefs.key_pwr_voldn;
+		break;
+	case KEYC_PWR_VOL_BOTH:
+		act = prefs.key_pwr_both;
+		break;
+	case KEYC_POWER:
+		if (!prefs.key_pwr_dangerous)
+			return -1;	/* toggle off: today's fallthrough, untouched */
+		act = prefs.key_pwr;
+		break;
+	default:
+		/* NONE/POWER/vol-only: fall through to existing flow */
+		return -1;
+	}
+	if (combo == KEYC_POWER &&
+	    (act == NOVALK_KEYACT_SYSTEM || act == NOVALK_KEYACT_RECOVERY ||
+	     act == NOVALK_KEYACT_FASTBOOT))
+		novalk_boot_vib(&prefs);
+	switch (act) {
+	case NOVALK_KEYACT_SYSTEM:
+		novalk_combo_direct_boot = 1;
+		return NORMAL_BOOT;
+	case NOVALK_KEYACT_RECOVERY:
+		return RECOVERY_BOOT;
+	case NOVALK_KEYACT_FASTBOOT:
+		return FASTBOOT;
+	case NOVALK_KEYACT_MENU:
+		/* Explicit menu request: -2 tells boot_mode_select to skip
+		 * the legacy RTC/BCB/key windows (which would reinterpret
+		 * the still-held Vol keys, e.g. borag Vol+ -> recovery)
+		 * and fall through to the boot menu. NONE keeps -1. */
+		return -2;
+	default:	/* NONE: fall through unchanged (legacy preserved) */
+		return -1;
+	}
+}
+
 void boot_menu_select(void)
 {
 	struct novalk_prefs prefs;
@@ -269,63 +626,151 @@ void boot_menu_select(void)
 	int timeout_active = 0;
 	ulong timeout_start = 0;
 	ulong last_tick = 0;
+	int last_sec = -1;
+	int trans_active = 0;
+	int trans_from = -1, trans_to = -1;
+	ulong trans_start = 0;
+	u32 trans_last_idx = 0;
 	int x = 0, y = 0, touching;
+	int defer_touch = 0;
 	int i;
 
-	dprintf(INFO, "\n[BOOTMENU] CosmicLK 2.0 boot menu\n");
+	dprintf(INFO, "\n[BOOTMENU] CosmicLK V1.1 boot menu\n");
+
+	lockstore_init();
+	lockstore_get_prefs(&prefs);
+	novalk_boot_vib(&prefs);
+
+	/* Touch upload is slow; when the lock gate would early-return
+	 * anyway (!enabled && !read_failed: its exact conditions in
+	 * lock_ui.c) defer it until after the first frame is present,
+	 * so a warm return to the menu is not black for ~0.5s. Locked
+	 * or unreadable stores keep the original touch-first order. */
+#ifdef MTK_TPD_SUPPORT
+	defer_touch = !lockstore_enabled() && !lockstore_read_failed();
+#endif
+	if (!defer_touch) {
+#ifdef MTK_TPD_SUPPORT
+		if (tpd_init() == 0) {
+			g_touch_ok = 1;
+			dprintf(INFO, "[BOOTMENU] touch: %s\n", tpd_name());
+		} else {
+			g_touch_ok = 0;
+			dprintf(INFO, "[BOOTMENU] touch: not available\n");
+		}
+#else
+		g_touch_ok = 0;
+#endif
+	}
+
+	mt_set_serial_num();
 
 #ifdef MTK_KPD_CTRL_SUPPORT
 	mtk_keypad_init();
 #endif
 
-#ifdef MTK_TPD_SUPPORT
-	if (tpd_init() == 0) {
-		g_touch_ok = 1;
-		dprintf(INFO, "[BOOTMENU] touch: %s\n", tpd_name());
-	} else {
-		g_touch_ok = 0;
-		dprintf(INFO, "[BOOTMENU] touch: not available\n");
-	}
-#else
-	g_touch_ok = 0;
-#endif
-
-	lockstore_init();
-	lockstore_get_prefs(&prefs);
+	gfx_set_language(prefs.language);
 	gfx_set_theme(prefs.theme_id);
-	nova_haptic_set_enabled(prefs.haptics);
 	novalk_backlight_set_percent(prefs.brightness);
 
 	if (gfx_init(1) != 0)
 		return;
+	trans_last_idx = gfx_frame_index();
 
-	novalk_lock_gate(g_touch_ok);
+	if (!defer_touch)
+		novalk_lock_gate(g_touch_ok);
 
 	lockstore_get_prefs(&prefs);
+	gfx_set_language(prefs.language);
 	gfx_set_theme(prefs.theme_id);
 	nova_haptic_set_enabled(prefs.haptics);
+	nova_haptic_set_level(prefs.haptic_level);
 	novalk_backlight_set_percent(prefs.brightness);
+	select = (prefs.auto_boot_dest == NOVALK_AUTOBOOT_FASTBOOT) ? 0 :
+		 BOOT_MENU_DEFAULT_ENTRY;
 
 	menu_layout();
-	nova_input_wait_release(g_touch_ok, 1000);
-	nova_input_init(&in, g_touch_ok);
+	if (defer_touch) {
+		nova_input_init(&in, 0);
+	} else {
+		nova_input_wait_release(g_touch_ok, 1000);
+		nova_input_init(&in, g_touch_ok);
+	}
 
 	if (prefs.boot_timeout > 0) {
 		timeout_tot_ms = (int)prefs.boot_timeout * 1000;
 		timeout_active = 1;
-		timeout_start = get_timer(0);
+		/* timeout_start/g_timeout_last_idx stamped after the
+		 * first present below: budget starts when visible. */
+	}
+	/* Held-at-entry keys were seeded by nova_input_init and produce
+	 * no event to cancel the timeout; mirror the in-loop cancel
+	 * (timeout_active=0, tot=0 hides the bar) for this entry. */
+	if (in.up || in.dn || in.pwr) {
+		timeout_active = 0;
+		timeout_tot_ms = 0;
 	}
 
 	menu_draw_all(select, power_armed, timeout_tot_ms, timeout_tot_ms,
-		      prefs.touch_diag);
+		      prefs.touch_diag, prefs.auto_boot_dest);
 	gfx_present_full();
+	/* Budget starts when the menu becomes visible (first present),
+	 * not while black / in touch init; held-key cancel above has
+	 * already cleared timeout_active/tot when it fires. */
+	if (timeout_active) {
+		timeout_start = get_timer(0);
+		g_timeout_last_idx = gfx_frame_index();
+	}
+	if (defer_touch) {
+#ifdef MTK_TPD_SUPPORT
+		if (tpd_init() == 0) {
+			g_touch_ok = 1;
+			dprintf(INFO, "[BOOTMENU] touch: %s\n", tpd_name());
+		} else {
+			g_touch_ok = 0;
+			dprintf(INFO, "[BOOTMENU] touch: not available\n");
+		}
+#endif
+		/* Still exactly once; early-returns (same store state
+		 * that allowed deferring), now with touch ready. */
+		novalk_lock_gate(g_touch_ok);
+#ifdef MTK_TPD_SUPPORT
+		if (g_touch_ok) {
+			int rem = 0;
+
+			nova_input_init(&in, 1);
+			nova_input_wait_release(g_touch_ok, 1000);
+			/* A key pressed during tpd_init and still held is
+			 * seeded (no edge): re-run the held-key cancel so
+			 * the countdown cannot expire under the finger. */
+			if (timeout_active && (in.up || in.dn || in.pwr)) {
+				timeout_active = 0;
+				timeout_tot_ms = 0;
+			}
+			if (timeout_active) {
+				rem = timeout_tot_ms -
+				      (int)get_timer(timeout_start);
+				if (rem < 0)
+					rem = 0;
+			}
+			/* Redraw so dock/hint/status reflect touch;
+			 * does not re-stamp the timeout. */
+			menu_draw_all(select, power_armed, rem,
+				      timeout_tot_ms, prefs.touch_diag,
+				      prefs.auto_boot_dest);
+			gfx_present_full();
+		}
+#endif
+	}
 	last_tick = get_timer(0);
 
 	while (1) {
 		int ev = nova_input_poll(&in, &x, &y, &touching);
 		int redraw = 0;
+		int prev_select = select;
+		int was_timeout_active = timeout_active;
 
-		if (ev & (NEV_TAP | NEV_VOLUP | NEV_VOLDN | NEV_PWR)) {
+		if (ev & (NEV_TAP | NEV_PRESS | NEV_VOLUP | NEV_VOLDN | NEV_PWR)) {
 			if (timeout_active) {
 				timeout_active = 0;
 				redraw = 1;
@@ -341,6 +786,14 @@ void boot_menu_select(void)
 			select = (select + 1) % BOOT_MENU_ENTRIES;
 			nova_haptic_tick();
 			redraw = 1;
+		}
+		if (prev_select != select &&
+		    g_card_bg_valid[prev_select] && g_card_bg_valid[select]) {
+			menu_trans_begin(prev_select, select,
+					 was_timeout_active && !timeout_active,
+					 &trans_active, &trans_from, &trans_to,
+					 &trans_start, &trans_last_idx);
+			redraw = 0;
 		}
 		if (ev & NEV_PWR) {
 			nova_haptic_confirm();
@@ -360,7 +813,6 @@ void boot_menu_select(void)
 					handled = 1;
 					if (i == 3) {
 						if (power_armed) {
-							nova_haptic_confirm();
 							menu_power_off();
 						} else {
 							nova_haptic_tick();
@@ -386,13 +838,16 @@ void boot_menu_select(void)
 					}
 
 					lockstore_get_prefs(&prefs);
+					gfx_set_language(prefs.language);
 					gfx_set_theme(prefs.theme_id);
 					nova_haptic_set_enabled(prefs.haptics);
+					nova_haptic_set_level(prefs.haptic_level);
 					novalk_backlight_set_percent(prefs.brightness);
 					menu_layout();
 					nova_input_wait_release(g_touch_ok, 800);
 					nova_input_init(&in, g_touch_ok);
-					menu_draw_all(select, 0, 0, 0, prefs.touch_diag);
+					trans_active = 0;
+					menu_draw_all(select, 0, 0, 0, prefs.touch_diag, prefs.auto_boot_dest);
 					gfx_transition_slide(-1);
 					last_tick = get_timer(0);
 					break;
@@ -407,14 +862,31 @@ void boot_menu_select(void)
 
 					if (i == select) {
 						nova_haptic_confirm();
+						if (trans_active) {
+							menu_trans_land(trans_from, trans_to, 0);
+							trans_active = 0;
+						}
 						gfx_draw_glass_panel(&g_cards[i], 28, 240, 1);
 						gfx_present();
 						mdelay(60);
 						goto confirm_boot;
 					}
-					select = i;
-					nova_haptic_tick();
-					redraw = 1;
+					{
+						int from_tap = select;
+
+						select = i;
+						nova_haptic_tick();
+						if (g_card_bg_valid[from_tap] &&
+						    g_card_bg_valid[select]) {
+							menu_trans_begin(from_tap, select,
+								 was_timeout_active && !timeout_active,
+								 &trans_active, &trans_from, &trans_to,
+								 &trans_start, &trans_last_idx);
+							redraw = 0;
+						} else {
+							redraw = 1;
+						}
+					}
 					break;
 				}
 			}
@@ -428,29 +900,77 @@ void boot_menu_select(void)
 		if (timeout_active) {
 			ulong elapsed = get_timer(timeout_start);
 			if ((int)elapsed >= timeout_tot_ms) {
-				select = BOOT_MENU_DEFAULT_ENTRY;
+				select = (prefs.auto_boot_dest ==
+					  NOVALK_AUTOBOOT_FASTBOOT) ? 0 :
+					 BOOT_MENU_DEFAULT_ENTRY;
 				nova_haptic_confirm();
 				break;
 			}
 			if (get_timer(last_tick) >= 120) {
+				int rem = timeout_tot_ms - (int)elapsed;
+				int sec = rem / 1000;
+
 				last_tick = get_timer(0);
-				menu_draw_all(select, power_armed,
-					      timeout_tot_ms - (int)elapsed,
-					      timeout_tot_ms, prefs.touch_diag);
-				gfx_present();
-				continue;
+				if (sec != last_sec) {
+					last_sec = sec;
+					trans_active = 0;
+					menu_draw_all(select, power_armed, rem,
+						      timeout_tot_ms, prefs.touch_diag,
+						      prefs.auto_boot_dest);
+					gfx_present();
+					continue;
+				}
+			} else if (gfx_frame_due(&g_timeout_last_idx)) {
+				/* Bar-only per-frame update at panel rate
+				 * (gfx_frame_due ~90Hz on borag); text/panel
+				 * still refreshed by the 1s branch above.
+				 * No snapshot needed: progress redraws the
+				 * full track first. */
+				int bar_w = g_cards[0].w - 56;
+				int bar_x = g_cards[0].x + 28;
+				int bar_y = g_timer_y + 50;
+				int rem = timeout_tot_ms - (int)get_timer(timeout_start);
+
+				if (rem > 0) {
+					const struct nova_theme *t = gfx_theme();
+					u32 fw = (u32)rem * (u32)bar_w / (u32)timeout_tot_ms;
+
+					gfx_fill_rrect(bar_x, bar_y, bar_w, 10, 5, t->border);
+					if (fw > 0)
+						gfx_fill_rrect(bar_x, bar_y, fw < 10 ? 10 : (int)fw, 10, 5, t->accent);
+					gfx_present();
+				}
 			}
 		} else if (get_timer(last_tick) >= 1000) {
 			last_tick = get_timer(0);
-			gfx_draw_status_bar("BOOTLOADER", g_touch_ok);
+			gfx_draw_status_bar(NULL, g_touch_ok);
 			gfx_present();
+		}
+
+		if (trans_active && gfx_frame_due(&trans_last_idx)) {
+			ulong el = get_timer(trans_start);
+
+			if (el >= MENU_TRANS_MS) {
+				menu_trans_land(trans_from, trans_to, 1);
+				trans_active = 0;
+			} else {
+				int amt = (int)el * 255 / (int)MENU_TRANS_MS;
+
+				menu_trans_paint_pair(trans_from, trans_to,
+						      255 - amt, amt);
+				gfx_present();
+			}
 		}
 
 		if (redraw) {
-			menu_draw_all(select, power_armed, 0, 0, prefs.touch_diag);
+			trans_active = 0;
+			menu_draw_all(select, power_armed, 0, 0, prefs.touch_diag, prefs.auto_boot_dest);
 			gfx_present();
 		}
 
+		gfx_glow_tick();
+		if (!trans_active)
+			menu_shine_tick(select);
 		mdelay(8);
 	}
 

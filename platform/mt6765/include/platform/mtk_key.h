@@ -31,6 +31,21 @@ struct keypad_dts_data {
 	u32 kpd_hw_factory_key;
 };
 
+#define KEY_BIT_PWR   0x01
+#define KEY_BIT_VOLUP 0x02
+#define KEY_BIT_VOLDN 0x04
+
+typedef enum {
+    KEYC_NONE = 0,
+    KEYC_POWER,
+    KEYC_VOL_UP,
+    KEYC_VOL_DOWN,
+    KEYC_VOL_BOTH,
+    KEYC_PWR_VOL_UP,
+    KEYC_PWR_VOL_DOWN,
+    KEYC_PWR_VOL_BOTH
+} key_combo_t;
+
 void set_kpd_pmic_mode(void);
 void disable_PMIC_kpd_clock(void);
 void enable_PMIC_kpd_clock(void);
@@ -38,5 +53,8 @@ void get_kpd_dts_info(void);
 void mtk_keypad_init(void);
 BOOL mtk_detect_key(unsigned short key);
 BOOL mtk_detect_pmic_just_rst(void);
+unsigned mtk_keys_snapshot(void);
+key_combo_t mtk_detect_boot_combo(unsigned timeout_ms);
+void mtk_keys_early_latch(void);
 
 #endif /* __MTK_KEY_H__ */

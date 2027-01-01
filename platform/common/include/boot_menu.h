@@ -33,6 +33,9 @@
 
 void boot_menu_select(void);
 
+int novalk_combo_apply(void);
+extern int novalk_combo_direct_boot;
+
 void novalk_snake_play(int touch_ok);
 void novalk_pacman_play(int touch_ok);
 
@@ -57,6 +60,8 @@ void novalk_fastboot_ui_transfer_update(unsigned long long done,
 					unsigned long long total);
 void novalk_fastboot_ui_transfer_advance(unsigned long long bytes);
 void novalk_fastboot_ui_transfer_end(int ok, const char *msg);
+void novalk_fastboot_ui_flash_plan(unsigned long long total, const char *name);
+void novalk_fastboot_ui_flash_finish(void);
 unsigned novalk_fastboot_ui_transfer_paints(void);
 unsigned novalk_fastboot_ui_transfer_events(void);
 /* Refresh the status-bar clock while waiting for the next USB command. */
