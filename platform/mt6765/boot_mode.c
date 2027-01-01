@@ -48,6 +48,9 @@
 #ifdef NOVALK_AUTOBOOT_NO_KPOC
 #include <platform/mt_pmic.h>	/* upmu_is_chr_det() */
 #endif
+#ifdef NOVALK_AUTOBOOT_NO_KPOC
+#include <platform/mt_pmic.h>	/* upmu_is_chr_det() */
+#endif
 #include <env.h>
 #include <boot_menu.h>
 #include <recovery.h>
@@ -382,30 +385,13 @@ if (!combo_skip_keys) {
 		}
 	}
 	if (g_boot_mode == NORMAL_BOOT) {
-#ifdef NOVALK_UNDERVOLTAGE_GUARD
-		/* Low battery: skip the menu at full brightness; the
-		 * undervoltage guard (battery init, later in
-		 * platform_init) shows instead and boots on recovery
-		 * or on user force-boot. */
-		{
-			extern int get_bat_volt(int times);
-			int uv_mv = get_bat_volt(1);
-			int uv_i;
-
-			/* Max of 3 samples: single AUXADC reads dip
-			 * spuriously under load transients. */
-			for (uv_i = 1; uv_i < 3; uv_i++) {
-				int v;
-
-				mdelay(20);
-				v = get_bat_volt(1);
-				if (v > uv_mv)
-					uv_mv = v;
-			}
-			if (uv_mv < 3450) {
-				dprintf(CRITICAL, "[UV] low battery: skipping boot menu, undervoltage guard follows\n");
-				return;
-			}
+#ifdef NOVALK_AUTOBOOT_NO_KPOC
+		/* Autoboot variant (no KPOC): with the charger connected,
+		 * boot straight through instead of stopping in the menu
+		 * (broken-flex units cannot rely on button presses). */
+		if (upmu_is_chr_det() == KAL_TRUE) {
+			dprintf(CRITICAL, "[AUTOBOOT] charger present: skipping menu\n");
+			return;
 		}
 #endif
 #ifdef NOVALK_AUTOBOOT_NO_KPOC

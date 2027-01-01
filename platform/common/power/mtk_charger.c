@@ -596,13 +596,6 @@ power_off:
 /*
 * enter this function when low battery with charger
 */
-/* Weak stub: the undervoltage guard UI lives in boot_menu.c (borag,
- * NOVALK_UNDERVOLTAGE_GUARD). Other targets keep the stock flow. */
-int __attribute__((weak)) novalk_undervoltage_poll(void)
-{
-	return 0;
-}
-
 void check_bat_protect_status(void)
 {
 	int ret = 0;
@@ -612,9 +605,6 @@ void check_bat_protect_status(void)
 	int bat_current = 0;
 	bool curr_sign = 0;
 	static bool is_first = 1;
-#ifdef NOVALK_UNDERVOLTAGE_GUARD
-	int uv_force = 0;
-#endif
 
 	if (enable_mtk_charger == false) {
 		check_bat_status();
@@ -630,17 +620,6 @@ void check_bat_protect_status(void)
 		bat_val, BATTERY_LOWVOL_THRESOLD);
 
 	clear_powerkey_pressed_status();
-
-#ifdef NOVALK_UNDERVOLTAGE_GUARD
-	{
-		int pr = novalk_undervoltage_poll();
-
-		if (pr) {
-			uv_force = (pr == 1);
-			goto out_force;
-		}
-	}
-#endif
 
 	unsigned int time_charging;
 	time_charging = get_timer(0);
@@ -658,30 +637,7 @@ void check_bat_protect_status(void)
 		if(temperature > chr_cust_data.temp_t4_threshold) {
 			dprintf(CRITICAL,"[BATTERY] Battery over Temperature or NTC fail %d %d!!\n\r", temperature,
 				chr_cust_data.temp_t4_threshold);
-#ifdef NOVALK_UNDERVOLTAGE_GUARD
-			/* Pause charging and keep waiting in the guard
-			 * instead of falling through to boot (stock break):
-			 * booting on a dead/over-temp battery is worse. */
-			mtk_charger_enable_charging(primary_mchr, false);
-			for (i = 0; i < MAX_SLEEP_LOOP; i++) {
-				mtk_wdt_restart();
-				mtk_charger_reset_wdt(primary_mchr);
-				check_charger_battery_on();
-				{
-					int pr = novalk_undervoltage_poll();
-
-					if (pr) {
-						uv_force = (pr == 1);
-						goto out_force;
-					}
-				}
-				thread_sleep(1000);
-			}
-			bat_val = get_bat_volt(5);
-			continue;
-#else
 			break;
-#endif
 		}
 
 		if (bat_val < chr_cust_data.fast_charge_voltage ||
@@ -698,49 +654,23 @@ void check_bat_protect_status(void)
 		//time_sleeping = get_timer(0);
 		if (chr_cust_data.enable_anime && bat_val > chr_cust_data.fast_charge_voltage) {
 			if (is_first) {
-#ifndef NOVALK_UNDERVOLTAGE_GUARD
 				show_charging_anime();
-#endif
 				is_first = 0;
 			}
 			for (i = 0; i < MAX_SLEEP_LOOP; i++) {
 				mtk_wdt_restart();
 				check_charger_battery_on();
-#ifdef NOVALK_UNDERVOLTAGE_GUARD
-				{
-					int pr;
-
-					pr = novalk_undervoltage_poll();
-					if (pr) {
-						uv_force = (pr == 1);
-						goto out_force;
-					}
-				}
-#endif
 				/* set polling period */
 				thread_sleep(1000);
-#ifndef NOVALK_UNDERVOLTAGE_GUARD
 				if(get_powerkey_pressed_status()) {
 					clear_powerkey_pressed_status();
 					show_charging_anime();
 				}
-#endif
 			}
 		} else {
 			for (i = 0; i < MAX_SLEEP_LOOP; i++) {
 				mtk_wdt_restart();
 				check_charger_battery_on();
-#ifdef NOVALK_UNDERVOLTAGE_GUARD
-				{
-					int pr;
-
-					pr = novalk_undervoltage_poll();
-					if (pr) {
-						uv_force = (pr == 1);
-						goto out_force;
-					}
-				}
-#endif
 				/* set polling period */
 				thread_sleep(1000);
 			}
@@ -762,13 +692,6 @@ void check_bat_protect_status(void)
 		dprintf(INFO, "[%s]: check VBAT=%d mV with %d mV, start charging...\n", __func__,
 			bat_val, BATTERY_LOWVOL_THRESOLD);
 	}
-out_force:
-#ifdef NOVALK_UNDERVOLTAGE_GUARD
-	/* Explicit force-boot from the guard screen means boot the
-	 * system now, even out of KPOC charging mode. */
-	if (uv_force && g_boot_mode == LOW_POWER_OFF_CHARGING_BOOT)
-		g_boot_mode = NORMAL_BOOT;
-#endif
 	dprintf(INFO, "[PROFILE] ------- Charging takes %d ms -------- \n", (int)get_timer(time_charging));
 	mtk_wdt_restart();
 	reset_default_charging_current_limit();
@@ -777,38 +700,9 @@ out_force:
 void check_low_battery(void)
 {
 	int bat_vol;
-	int i;
-
-	/* Single AUXADC samples dip spuriously under load transients
-	 * at battery-init time (the sense helpers ignore the averaging
-	 * count), which used to enter the guard on a full battery.
-	 * Confirm with the max of 3 samples spaced 20ms apart. */
 	bat_vol = get_bat_volt(1);
-	for (i = 1; i < 3; i++) {
-		int v;
-
-		mdelay(20);
-		v = get_bat_volt(1);
-		if (v > bat_vol)
-			bat_vol = v;
-	}
 
 	if (is_low_battery(bat_vol)) {
-#ifdef NOVALK_UNDERVOLTAGE_GUARD
-		/* Hold in the undervoltage guard in ANY mode instead of
-		 * chr_power_off() (a no-op on borag with NO_POWER_OFF=y,
-		 * which used to boot on a dead battery). Recovered or
-		 * user-forced, boot then continues with g_boot_mode
-		 * untouched. FASTBOOT is exempt so a flat battery can
-		 * still be flashed. */
-		if (g_boot_mode == FASTBOOT)
-			return;
-		if (g_boot_mode == KERNEL_POWER_OFF_CHARGING_BOOT && upmu_is_chr_det() == true) {
-			dprintf(CRITICAL, "[%s] Kernel Low Battery Power Off Charging Mode\n", __func__);
-			g_boot_mode = LOW_POWER_OFF_CHARGING_BOOT;
-		}
-		check_bat_protect_status();
-#else
 		if (g_boot_mode == KERNEL_POWER_OFF_CHARGING_BOOT && upmu_is_chr_det() == true) {
 			dprintf(CRITICAL, "[%s] Kernel Low Battery Power Off Charging Mode\n", __func__);
 			g_boot_mode = LOW_POWER_OFF_CHARGING_BOOT;
@@ -820,7 +714,6 @@ void check_low_battery(void)
 			show_low_battery_notify();
 			chr_power_off();
 		}
-#endif
 	}
 }
 
