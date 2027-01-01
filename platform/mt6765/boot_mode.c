@@ -389,8 +389,20 @@ if (!combo_skip_keys) {
 		 * or on user force-boot. */
 		{
 			extern int get_bat_volt(int times);
+			int uv_mv = get_bat_volt(1);
+			int uv_i;
 
-			if (get_bat_volt(1) < 3450) {
+			/* Max of 3 samples: single AUXADC reads dip
+			 * spuriously under load transients. */
+			for (uv_i = 1; uv_i < 3; uv_i++) {
+				int v;
+
+				mdelay(20);
+				v = get_bat_volt(1);
+				if (v > uv_mv)
+					uv_mv = v;
+			}
+			if (uv_mv < 3450) {
 				dprintf(CRITICAL, "[UV] low battery: skipping boot menu, undervoltage guard follows\n");
 				return;
 			}

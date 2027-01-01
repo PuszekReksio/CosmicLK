@@ -713,7 +713,21 @@ out_force:
 void check_low_battery(void)
 {
 	int bat_vol;
+	int i;
+
+	/* Single AUXADC samples dip spuriously under load transients
+	 * at battery-init time (the sense helpers ignore the averaging
+	 * count), which used to enter the guard on a full battery.
+	 * Confirm with the max of 3 samples spaced 20ms apart. */
 	bat_vol = get_bat_volt(1);
+	for (i = 1; i < 3; i++) {
+		int v;
+
+		mdelay(20);
+		v = get_bat_volt(1);
+		if (v > bat_vol)
+			bat_vol = v;
+	}
 
 	if (is_low_battery(bat_vol)) {
 #ifdef NOVALK_UNDERVOLTAGE_GUARD

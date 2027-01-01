@@ -582,6 +582,12 @@ int novalk_undervoltage_poll(void)
 	else if (pct > 100)
 		pct = 100;
 	charging = (upmu_is_chr_det() == KAL_TRUE);
+	/* Recovered: leave the guard immediately (return 2) instead of
+	 * waiting for the charger loop's end-of-iteration re-read -
+	 * otherwise the screen lingers showing VBAT already above the
+	 * minimum. Also avoids drawing at all on a spurious entry. */
+	if (mv >= BATTERY_LOWVOL_THRESOLD)
+		return 2;
 	ev = nova_input_poll(&g_uv_in, &x, &y, &touching);
 #ifdef NOVALK_AUTOBOOT_NO_KPOC
 	/* Autoboot variant: after 10s idle, suspend the screen (never
