@@ -533,6 +533,86 @@ static void novalk_boot_vib(const struct novalk_prefs *p)
 	{ int bv_lvl = novalk_boot_vib_level_eff(p); int bv_ms = novalk_boot_vib_ms_eff(p); if (p->boot_vib != NOVALK_BOOT_VIB_OFF && p->haptics && bv_lvl > 0 && !rtc_2sec_boot_check() && mtk_wdt_boot_check() == WDT_NOT_WDT_REBOOT) { nova_haptic_pulse_ex(bv_ms, bv_lvl); mdelay(bv_ms); nova_haptic_service(); } }
 }
 
+#ifdef NOVALK_UNDERVOLTAGE_GUARD
+#ifndef BATTERY_LOWVOL_THRESOLD
+#define BATTERY_LOWVOL_THRESOLD	3450
+#endif
+extern int get_bat_volt(int times);
+
+static struct nova_input g_uv_in;
+static struct nova_rect g_uv_btn;
+static int g_uv_init_done;
+static int g_uv_last_mv = -9999;
+
+/* Undervoltage guard screen, polled ~1x/s from the charger loop in
+ * mtk_charger.c while waiting for VBAT to recover. Returns 1 when the
+ * user demands a force boot (big button, POWER or VOL+). */
+int novalk_undervoltage_poll(void)
+{
+	int mv, pct, charging, ev, x = 0, y = 0, touching;
+
+	if (!g_uv_init_done) {
+		g_uv_init_done = 1;
+#ifdef MTK_TPD_SUPPORT
+		if (tpd_init() == 0)
+			g_touch_ok = 1;
+		else
+			g_touch_ok = 0;
+#else
+		g_touch_ok = 0;
+#endif
+		mtk_keypad_init();
+		gfx_init(1);
+		nova_haptic_set_enabled(0);
+		novalk_backlight_set_percent(35);
+		nova_input_init(&g_uv_in, g_touch_ok);
+	}
+	mv = get_bat_volt(5);
+	pct = (mv - 3000) * 100 / 1200;
+	if (pct < 0)
+		pct = 0;
+	else if (pct > 100)
+		pct = 100;
+	charging = (upmu_is_chr_det() == KAL_TRUE);
+	ev = nova_input_poll(&g_uv_in, &x, &y, &touching);
+	if ((ev & NEV_PWR) || (ev & NEV_VOLUP))
+		return 1;
+	if ((ev & NEV_TAP) && nova_inside(&g_uv_btn, x, y))
+		return 1;
+	if (mv - g_uv_last_mv >= 10 || g_uv_last_mv - mv >= 10) {
+		int W = gfx_width(), H = gfx_height();
+		struct nova_rect card = { 32, H / 2 - 260, W - 64, 520 };
+		const struct nova_theme *t = gfx_theme();
+		char buf[64];
+
+		g_uv_btn.x = card.x + 24;
+		g_uv_btn.y = card.y + card.h - 120;
+		g_uv_btn.w = card.w - 48;
+		g_uv_btn.h = 72;
+		g_uv_last_mv = mv;
+		gfx_draw_wallpaper();
+		gfx_draw_glass_panel(&card, 28, 210, 1);
+		gfx_draw_text_center(W / 2, card.y + 40, 3, t->danger,
+				     "UNDERVOLTAGE PHONE");
+		snprintf(buf, sizeof(buf), "VBAT %d mV (min %d mV)", mv,
+			 BATTERY_LOWVOL_THRESOLD);
+		gfx_draw_text_center(W / 2, card.y + 130, 2, 0xFFFFFF, buf);
+		snprintf(buf, sizeof(buf), "%d%%", pct);
+		gfx_draw_text_center(W / 2, card.y + 190, 3, t->accent, buf);
+		gfx_draw_progress(card.x + 28, card.y + 280, card.w - 56, 14,
+				  pct, t->border, t->accent);
+		gfx_draw_text_center(W / 2, card.y + 330, 2, t->text_dim,
+				     charging ? "Charging..." :
+				     "No charger - connect power");
+		gfx_draw_pill(g_uv_btn.x, g_uv_btn.y, g_uv_btn.w, g_uv_btn.h,
+			      t->danger, 0xFFFFFF,
+			      "FORCE BOOT AT YOUR OWN RISK", 2);
+		gfx_present();
+	}
+	return 0;
+}
+#endif
+
 int novalk_combo_direct_boot;
 
 int novalk_combo_apply(void)

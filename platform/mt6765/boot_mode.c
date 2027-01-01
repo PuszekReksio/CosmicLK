@@ -379,6 +379,20 @@ if (!combo_skip_keys) {
 		}
 	}
 	if (g_boot_mode == NORMAL_BOOT) {
+#ifdef NOVALK_UNDERVOLTAGE_GUARD
+		/* Low battery: skip the menu at full brightness; the
+		 * undervoltage guard (battery init, later in
+		 * platform_init) shows instead and boots on recovery
+		 * or on user force-boot. */
+		{
+			extern int get_bat_volt(int times);
+
+			if (get_bat_volt(1) < 3450) {
+				dprintf(CRITICAL, "[UV] low battery: skipping boot menu, undervoltage guard follows\n");
+				return;
+			}
+		}
+#endif
 		dprintf(CRITICAL, "[BOOTMENU] power-on: showing boot menu\n");
 		mtk_wdt_disable();
 		mt65xx_backlight_on();
