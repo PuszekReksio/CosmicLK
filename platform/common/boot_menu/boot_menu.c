@@ -543,6 +543,11 @@ static struct nova_input g_uv_in;
 static struct nova_rect g_uv_btn;
 static int g_uv_init_done;
 static int g_uv_last_mv = -9999;
+#ifdef NOVALK_AUTOBOOT_NO_KPOC
+static int g_uv_suspended;
+static int g_uv_last_charging = -1;
+static ulong g_uv_idle_ms;
+#endif
 
 /* Undervoltage guard screen, polled ~1x/s from the charger loop in
  * mtk_charger.c while waiting for VBAT to recover. Returns 1 when the
@@ -566,6 +571,9 @@ int novalk_undervoltage_poll(void)
 		nova_haptic_set_enabled(0);
 		novalk_backlight_set_percent(35);
 		nova_input_init(&g_uv_in, g_touch_ok);
+#ifdef NOVALK_AUTOBOOT_NO_KPOC
+		g_uv_idle_ms = get_timer(0);
+#endif
 	}
 	mv = get_bat_volt(5);
 	pct = (mv - 3000) * 100 / 1200;
@@ -575,11 +583,39 @@ int novalk_undervoltage_poll(void)
 		pct = 100;
 	charging = (upmu_is_chr_det() == KAL_TRUE);
 	ev = nova_input_poll(&g_uv_in, &x, &y, &touching);
+#ifdef NOVALK_AUTOBOOT_NO_KPOC
+	/* Autoboot variant: after 10s idle, suspend the screen (never
+	 * shut down); any key/touch or a charger insertion wakes it. */
+	{
+		ulong now = get_timer(0);
+		int any_input = (ev & (NEV_PWR | NEV_VOLUP | NEV_VOLDN |
+				       NEV_TAP | NEV_PRESS)) != 0;
+
+		if (any_input)
+			g_uv_idle_ms = now;
+		if (g_uv_suspended &&
+		    (any_input || (charging && !g_uv_last_charging))) {
+			novalk_backlight_set_percent(35);
+			g_uv_suspended = 0;
+			g_uv_last_mv = -9999;
+		}
+		if (!g_uv_suspended && now - g_uv_idle_ms > 10000) {
+			mt65xx_backlight_off();
+			g_uv_suspended = 1;
+		}
+		g_uv_last_charging = charging;
+	}
+#endif
 	if ((ev & NEV_PWR) || (ev & NEV_VOLUP))
 		return 1;
 	if ((ev & NEV_TAP) && nova_inside(&g_uv_btn, x, y))
 		return 1;
+#ifdef NOVALK_AUTOBOOT_NO_KPOC
+	if (!g_uv_suspended &&
+	    (mv - g_uv_last_mv >= 10 || g_uv_last_mv - mv >= 10)) {
+#else
 	if (mv - g_uv_last_mv >= 10 || g_uv_last_mv - mv >= 10) {
+#endif
 		int W = gfx_width(), H = gfx_height();
 		struct nova_rect card = { 32, H / 2 - 260, W - 64, 520 };
 		const struct nova_theme *t = gfx_theme();

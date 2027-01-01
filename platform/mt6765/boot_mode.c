@@ -45,6 +45,9 @@
 #include <platform/mtk_wdt.h>
 #endif
 #include <platform/mt_leds.h>       // for mt65xx_backlight_on()
+#ifdef NOVALK_AUTOBOOT_NO_KPOC
+#include <platform/mt_pmic.h>	/* upmu_is_chr_det() */
+#endif
 #include <env.h>
 #include <boot_menu.h>
 #include <recovery.h>
@@ -391,6 +394,15 @@ if (!combo_skip_keys) {
 				dprintf(CRITICAL, "[UV] low battery: skipping boot menu, undervoltage guard follows\n");
 				return;
 			}
+		}
+#endif
+#ifdef NOVALK_AUTOBOOT_NO_KPOC
+		/* Autoboot variant (no KPOC): with the charger connected,
+		 * boot straight through instead of stopping in the menu
+		 * (broken-flex units cannot rely on button presses). */
+		if (upmu_is_chr_det() == KAL_TRUE) {
+			dprintf(CRITICAL, "[AUTOBOOT] charger present: skipping menu\n");
+			return;
 		}
 #endif
 		dprintf(CRITICAL, "[BOOTMENU] power-on: showing boot menu\n");

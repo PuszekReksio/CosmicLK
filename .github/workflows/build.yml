@@ -18,6 +18,10 @@ jobs:
             artifact: cosmiclk-borag-lk
             check_file: build-borag/lk-bin.img
             check_string: "borag: dtb idx = 0"
+          - project: borag-autoboot
+            artifact: cosmiclk-borag-autoboot-lk
+            check_file: build-borag-autoboot/lk-bin.img
+            check_string: "charger present: skipping menu"
           - project: rmx2180
             artifact: cosmiclk-rmx2180-lk
             check_file: build-rmx2180/lk-bin.img
