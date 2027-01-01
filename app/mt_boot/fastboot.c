@@ -1053,6 +1053,29 @@ int fastboot_init(void *base, unsigned size)
 
 	dprintf(ALWAYS, "fastboot_init()\n");
 
+	/* Re-entry (soft exit to menu -> fastboot again): endpoints,
+	 * gadget registration, and command registrations persist for
+	 * the LK lifetime; only respawn the handler thread. A second
+	 * udc_endpoint_alloc/udc_register_gadget fails on this UDC
+	 * driver and would ASSERT-hang the device. */
+	{
+		static int fb_inited;
+
+		if (fb_inited) {
+			event_init(&usb_online, 0, EVENT_FLAG_AUTOUNSIGNAL);
+			event_init(&txn_done, 0, EVENT_FLAG_AUTOUNSIGNAL);
+			thr = thread_create("fastboot", fastboot_handler, 0,
+					    DEFAULT_PRIORITY, DEFAULT_STACK_SIZE);
+			if (!thr) {
+				dprintf(CRITICAL, "%s fail: thread\n", __func__);
+				ASSERT(0);
+			}
+			thread_resume(thr);
+			return 0;
+		}
+		fb_inited = 1;
+	}
+
 	download_base = base;
 	download_max = SCRATCH_SIZE;
 	if (snprintf(dl_max_str, sizeof(dl_max_str), "0x%X", download_max) < 0)

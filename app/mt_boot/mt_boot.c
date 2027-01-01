@@ -2134,6 +2134,7 @@ void mt_boot_init(const struct app_descriptor *app)
 		udc_start();
 		while (!g_fastboot_handler_done)
 			thread_sleep(10);
+		mdelay(100);	/* let the host drain the OKAY response */
 		udc_stop();
 		if (!g_fastboot_exit_to_menu) {
 			timer_cancel(&wdt_timer);
