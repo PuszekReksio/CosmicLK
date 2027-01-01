@@ -1990,7 +1990,7 @@ static void udc_ifc_desc_fill(struct udc_gadget *g, unsigned char *data)
 	}
 }
 
-int udc_start_prepare(void)
+int udc_start(void)
 {
 	struct udc_descriptor *desc;
 	unsigned char *data;
@@ -2007,13 +2007,6 @@ int udc_start_prepare(void)
 		return FALSE;
 	}
 
-	/* Descriptors are built once per LK lifetime: re-entering
-	 * fastboot (soft menu<->fastboot cycles) must not re-allocate
-	 * them (desc_list growth / string-id exhaustion). */
-	{
-		static int desc_built;
-
-		if (!desc_built) {
 	/* create our device descriptor */
 	desc = udc_descriptor_alloc(TYPE_DEVICE, EP0, 18);
 	if (desc == NULL) {
@@ -2065,9 +2058,6 @@ int udc_start_prepare(void)
 		hexdump8(desc->data, desc->len);
 	}
 #endif
-		desc_built = 1;
-		}
-	}
 
 	/* register interrupt handler */
 	mt_usb_irq_init();
@@ -2095,19 +2085,6 @@ int udc_start_prepare(void)
 
 	/* enable the pullup resistor */
 	mt_usb_connect_internal();
-
-	return 0;
-}
-
-/* Legacy blocking variant: prepare, then idle forever. New callers
- * that need their thread back (soft fastboot exits) use
- * udc_start_prepare() and park themselves. */
-int udc_start(void)
-{
-	int r = udc_start_prepare();
-
-	if (r)
-		return r;
 
 	while (1) {
 #ifdef USB_GINTR

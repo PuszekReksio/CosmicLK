@@ -82,7 +82,6 @@ struct udc_device {
 int udc_init(struct udc_device *devinfo);
 int udc_register_gadget(struct udc_gadget *gadget);
 int udc_start(void);
-int udc_start_prepare(void);
 int udc_stop(void);
 
 /* these should probably go elsewhere */

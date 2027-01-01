@@ -36,16 +36,6 @@ void boot_menu_select(void);
 int novalk_combo_apply(void);
 extern int novalk_combo_direct_boot;
 
-/* Soft fastboot exit (no reset): requester sets the mode (or
- * NOVALK_FB_EXIT_MENU), the fastboot handler thread notices, signals
- * completion, and mt_boot_init continues on the main thread. */
-#define NOVALK_FB_EXIT_MENU	(-1)
-extern volatile int g_fastboot_exit_request;
-extern volatile int g_fastboot_exit_to_menu;
-extern volatile int g_fastboot_handler_done;
-void novalk_fastboot_soft_exit(int boot_mode);
-void novalk_fastboot_ui_hide(void);
-
 void novalk_snake_play(int touch_ok);
 void novalk_pacman_play(int touch_ok);
 

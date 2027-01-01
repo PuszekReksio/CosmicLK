@@ -475,16 +475,10 @@ void cmd_reboot_recovery(const char *arg, void *data, unsigned sz)
 {
 	extern void Set_RTC_Recovery_Mode(bool flag)__attribute__((weak));
 
-	(void)arg;
-	(void)data;
-	(void)sz;
 	if (Set_RTC_Recovery_Mode) {
-		/* Soft exit to recovery (no reset): clear stale RTC
-		 * requests so a later reset cannot loop back here. */
-		Set_Clr_RTC_PDN1_bit13(false);
-		Set_RTC_Recovery_Mode(false);
+		Set_RTC_Recovery_Mode(1);
 		fastboot_okay("");
-		novalk_fastboot_soft_exit(RECOVERY_BOOT);
+		mtk_arch_reset(1); //bypass pwr key when reboot
 	} else
 		fastboot_fail("Not support this function (need RTC porting)");
 }
@@ -667,10 +661,6 @@ void cmd_getvar(const char *arg, void *data, unsigned sz)
 
 void cmd_reboot(const char *arg, void *data, unsigned sz)
 {
-	char *skip;
-
-	(void)data;
-	(void)sz;
 	/* arg trails "reboot" (" system"/" --no-menu"), so a token match suffices. */
 	if (arg && (strstr(arg, "no-menu") || strstr(arg, "system")))
 		set_env("cosmic_skip_menu", "1");
@@ -682,27 +672,28 @@ void cmd_reboot(const char *arg, void *data, unsigned sz)
 		mrdump_reboot();
 	}
 #endif
-	/* Soft exit without reset (mt_boot_init stops USB after the
-	 * handler thread finishes): skip-menu env set -> boot system
-	 * directly (lock-checked via direct_boot); otherwise return
-	 * to the boot menu, matching the old reset semantics. */
-	skip = get_env("cosmic_skip_menu");
-	if (skip && !strcmp(skip, "1")) {
-		novalk_combo_direct_boot = 1;
-		novalk_fastboot_soft_exit(NORMAL_BOOT);
-	} else {
-		novalk_fastboot_soft_exit(NOVALK_FB_EXIT_MENU);
-	}
+	// Dis-connect USB before hardware reset for avoiding PC HOST was not synced.
+	udc_stop();
+	msleep(800);
+
+#ifdef MTK_PMIC_FULL_RESET
+	mtk_arch_full_reset();
+#else
+	mtk_arch_reset(1); //bypass pwr key when reboot
+#endif
 }
 
 void cmd_reboot_bootloader(const char *arg, void *data, unsigned sz)
 {
-	(void)arg;
-	(void)data;
-	(void)sz;
-	/* Already in fastboot: stay here, no reset needed. */
-	dprintf(INFO, "already in bootloader\n");
+	dprintf(INFO, "rebooting the device to bootloader\n");
 	fastboot_okay("");
+
+	// Dis-connect USB before hardware reset for avoiding PC HOST was not synced.
+	udc_stop();
+	msleep(800);
+
+	Set_Clr_RTC_PDN1_bit13(true); //Set RTC fastboot bit
+	mtk_arch_reset(1); //bypass pwr key when reboot
 }
 
 void cmd_reboot_system(const char *arg, void *data, unsigned sz)
