@@ -551,7 +551,8 @@ static ulong g_uv_idle_ms;
 
 /* Undervoltage guard screen, polled ~1x/s from the charger loop in
  * mtk_charger.c while waiting for VBAT to recover. Returns 1 when the
- * user demands a force boot (big button, POWER or VOL+). */
+ * user demands a force boot (big button, POWER or VOL+), 2 when the
+ * battery already reads above 1% (recovered: boot without asking). */
 int novalk_undervoltage_poll(void)
 {
 	int mv, pct, charging, ev, x = 0, y = 0, touching;
@@ -580,11 +581,10 @@ int novalk_undervoltage_poll(void)
 	if (pct < 0)
 		pct = 0;
 	charging = (upmu_is_chr_det() == KAL_TRUE);
-	/* Recovered: leave the guard immediately (return 2) instead of
-	 * waiting for the charger loop's end-of-iteration re-read -
-	 * otherwise the screen lingers showing VBAT already above the
-	 * minimum. Also avoids drawing at all on a spurious entry. */
-	if (mv >= BATTERY_LOWVOL_THRESOLD)
+	/* Recovered above 1%: leave the guard immediately (return 2),
+	 * boot without asking - and without drawing at all. Also avoids
+	 * lingering on screen at VBAT already above the threshold. */
+	if (pct > 1)
 		return 2;
 	ev = nova_input_poll(&g_uv_in, &x, &y, &touching);
 #ifdef NOVALK_AUTOBOOT_NO_KPOC

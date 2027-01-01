@@ -612,6 +612,9 @@ void check_bat_protect_status(void)
 	int bat_current = 0;
 	bool curr_sign = 0;
 	static bool is_first = 1;
+#ifdef NOVALK_UNDERVOLTAGE_GUARD
+	int uv_force = 0;
+#endif
 
 	if (enable_mtk_charger == false) {
 		check_bat_status();
@@ -629,8 +632,14 @@ void check_bat_protect_status(void)
 	clear_powerkey_pressed_status();
 
 #ifdef NOVALK_UNDERVOLTAGE_GUARD
-	if (novalk_undervoltage_poll())
-		goto out_force;
+	{
+		int pr = novalk_undervoltage_poll();
+
+		if (pr) {
+			uv_force = (pr == 1);
+			goto out_force;
+		}
+	}
 #endif
 
 	unsigned int time_charging;
@@ -658,8 +667,14 @@ void check_bat_protect_status(void)
 				mtk_wdt_restart();
 				mtk_charger_reset_wdt(primary_mchr);
 				check_charger_battery_on();
-				if (novalk_undervoltage_poll())
-					goto out_force;
+				{
+					int pr = novalk_undervoltage_poll();
+
+					if (pr) {
+						uv_force = (pr == 1);
+						goto out_force;
+					}
+				}
 				thread_sleep(1000);
 			}
 			bat_val = get_bat_volt(5);
@@ -692,8 +707,15 @@ void check_bat_protect_status(void)
 				mtk_wdt_restart();
 				check_charger_battery_on();
 #ifdef NOVALK_UNDERVOLTAGE_GUARD
-				if (novalk_undervoltage_poll())
-					goto out_force;
+				{
+					int pr;
+
+					pr = novalk_undervoltage_poll();
+					if (pr) {
+						uv_force = (pr == 1);
+						goto out_force;
+					}
+				}
 #endif
 				/* set polling period */
 				thread_sleep(1000);
@@ -709,8 +731,15 @@ void check_bat_protect_status(void)
 				mtk_wdt_restart();
 				check_charger_battery_on();
 #ifdef NOVALK_UNDERVOLTAGE_GUARD
-				if (novalk_undervoltage_poll())
-					goto out_force;
+				{
+					int pr;
+
+					pr = novalk_undervoltage_poll();
+					if (pr) {
+						uv_force = (pr == 1);
+						goto out_force;
+					}
+				}
 #endif
 				/* set polling period */
 				thread_sleep(1000);
@@ -734,6 +763,12 @@ void check_bat_protect_status(void)
 			bat_val, BATTERY_LOWVOL_THRESOLD);
 	}
 out_force:
+#ifdef NOVALK_UNDERVOLTAGE_GUARD
+	/* Explicit force-boot from the guard screen means boot the
+	 * system now, even out of KPOC charging mode. */
+	if (uv_force && g_boot_mode == LOW_POWER_OFF_CHARGING_BOOT)
+		g_boot_mode = NORMAL_BOOT;
+#endif
 	dprintf(INFO, "[PROFILE] ------- Charging takes %d ms -------- \n", (int)get_timer(time_charging));
 	mtk_wdt_restart();
 	reset_default_charging_current_limit();
