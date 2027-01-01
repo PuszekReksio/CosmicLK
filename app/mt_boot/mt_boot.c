@@ -2131,12 +2131,15 @@ void mt_boot_init(const struct app_descriptor *app)
 		mt_part_dump();
 		sz = target_get_max_flash_size();
 		fastboot_init(target_get_scratch_address(), sz);
-		udc_start();
+		udc_start_prepare();
 		while (!g_fastboot_handler_done)
 			thread_sleep(10);
 		mdelay(100);	/* let the host drain the OKAY response */
 		udc_stop();
+		novalk_fastboot_ui_hide();
 		if (!g_fastboot_exit_to_menu) {
+			if (novalk_combo_direct_boot)
+				set_env("cosmic_skip_menu", "0");
 			timer_cancel(&wdt_timer);
 			mtk_wdt_restart();
 			break;

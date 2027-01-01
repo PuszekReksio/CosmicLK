@@ -44,6 +44,7 @@ extern volatile int g_fastboot_exit_request;
 extern volatile int g_fastboot_exit_to_menu;
 extern volatile int g_fastboot_handler_done;
 void novalk_fastboot_soft_exit(int boot_mode);
+void novalk_fastboot_ui_hide(void);
 
 void novalk_snake_play(int touch_ok);
 void novalk_pacman_play(int touch_ok);

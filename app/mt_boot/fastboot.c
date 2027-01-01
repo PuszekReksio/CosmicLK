@@ -268,8 +268,11 @@ int usb_read(void *_buf, unsigned len)
 
 			do {
 				ret = event_wait_timeout(&txn_done, 11);
-				if (ret == ERR_TIMED_OUT)
+				if (ret == ERR_TIMED_OUT) {
+					if (g_fastboot_exit_request)
+						return -1;
 					novalk_fastboot_ui_tick();
+				}
 			} while (ret == ERR_TIMED_OUT);
 			if (ret < 0)
 				goto oops;
@@ -475,6 +478,7 @@ again:
 		memset(buffer, 0, sizeof(buffer));
 		r = usb_read(buffer, MAX_RSP_SIZE);
 		if (r < 0) break; //no input command
+		if (g_fastboot_exit_request) break;
 		buffer[r] = 0;
 		novalk_fastboot_ui_cmd((const char *)buffer);
 		dprintf(ALWAYS,"[fastboot: command buf]-[%s]-[len=%d]\n", buffer, r);
@@ -1062,6 +1066,7 @@ int fastboot_init(void *base, unsigned size)
 		static int fb_inited;
 
 		if (fb_inited) {
+			download_size = 0;
 			event_init(&usb_online, 0, EVENT_FLAG_AUTOUNSIGNAL);
 			event_init(&txn_done, 0, EVENT_FLAG_AUTOUNSIGNAL);
 			thr = thread_create("fastboot", fastboot_handler, 0,

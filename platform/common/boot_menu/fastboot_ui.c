@@ -1044,8 +1044,30 @@ void novalk_fastboot_soft_exit(int boot_mode)
 		g_boot_mode = (BOOTMODE)boot_mode;
 		g_fastboot_exit_to_menu = 0;
 	}
+	g_ui_shown = 0;
 	g_fb_ui_active = 0;
 	g_fastboot_exit_request = 1;
+}
+
+/* Release fastboot-only allocations (snapshots + shadow depth) before
+ * re-entering the boot menu, so cycles do not leak gfx depth/heap. */
+void novalk_fastboot_ui_hide(void)
+{
+	free(g_title_shine_bg);
+	g_title_shine_bg = NULL;
+	g_title_shine_alloc = 0;
+	g_title_shine_valid = 0;
+	g_title_shine_dirty = 0;
+	free(g_btn_shine_bg);
+	g_btn_shine_bg = NULL;
+	g_btn_shine_alloc = 0;
+	g_btn_shine_valid = 0;
+	g_btn_shine_dirty = 0;
+	g_btn_shine_dead = 0;
+	free(g_fb_scene_bg);
+	g_fb_scene_bg = NULL;
+	g_fb_scene_ok = 0;
+	gfx_shutdown();
 }
 
 /*
@@ -1624,21 +1646,25 @@ static int fb_touch_thread(void *arg)
 	fb_btn_shine_snapshot(sel);
 
 	for (;;) {
-		unsigned kmask = mtk_keys_snapshot();
+		unsigned kmask;
 		unsigned kedge = 0;
 
+		if (!g_fb_ui_active) {
+			/* Parked outside fastboot (menu/boot in progress on
+			 * the main thread): no key reads, no touch reads,
+			 * no paints; only expire haptic pulses. */
+			nova_haptic_service();
+			kmask_seeded = 0;
+			latched = 1;
+			thread_sleep(50);
+			continue;
+		}
+		kmask = mtk_keys_snapshot();
 		nova_haptic_service();
 		if (kmask_seeded)
 			kedge = kmask & ~prev_kmask;
 		prev_kmask = kmask;
 		kmask_seeded = 1;
-		if (!g_fb_ui_active) {
-			/* Parked outside fastboot (menu/boot in progress on
-			 * the main thread): no touch reads, no paints. */
-			kmask_seeded = 0;
-			thread_sleep(50);
-			continue;
-		}
 		if (fb_touch_blocked()) {
 			/* the finger has to lift again afterwards */
 			latched = 1;
