@@ -28,6 +28,7 @@
 
 extern char sn_buf[];
 extern int get_bat_volt(int times);
+extern int primary_display_get_programmed_refresh_centi(void);
 extern unsigned get_unlocked_status(void);
 extern kal_bool pmic_chrdet_status(void);
 extern int partition_get_name(int index, char **p_name);
@@ -972,6 +973,8 @@ void nova_app_diag(int touch_ok)
 	int px = -1, py = -1, last_x = -1, last_y = -1;
 	int x = 0, y = 0, touching;
 	ulong last_hw = 0;
+	ulong last_hz = 0;
+	int hz_now = 0, hz_min = 0, hz_max = 0;
 	int i;
 	u32 *snap_torch = NULL;
 
@@ -1034,11 +1037,45 @@ void nova_app_diag(int touch_ok)
 			px = -1; py = -1;
 		} else if (tab == 1) {
 			struct nova_rect card = { 24, 242, W - 48, 300 };
+			char b[56];
 
 			gfx_draw_glass_panel(&card, 26, 180, 0);
 			gfx_draw_text_center(W / 2, 268, 2, t->text_dim,
 					     "Full-screen RGB, gradient & grid check");
 			gfx_draw_button(&btn_lcd, "START DISPLAY TEST", 3, 0, 1, 0);
+
+			/* Panel refresh (centi-Hz programmed from the live
+			 * LCM timings/PLL, re-read 1/s): current + min/max
+			 * seen in this app session. The IRQ vsync measure
+			 * returns 0 in the menu (direct-fb path), hence
+			 * the programmed-rate helper. */
+			if (!hz_now || get_timer(last_hz) >= 1000) {
+				int hz = primary_display_get_programmed_refresh_centi();
+
+				last_hz = get_timer(0);
+				if (hz >= 1000 && hz <= 24000) {
+					hz_now = hz;
+					if (!hz_min || hz < hz_min)
+						hz_min = hz;
+					if (hz > hz_max)
+						hz_max = hz;
+				}
+			}
+			if (hz_now) {
+				snprintf(b, sizeof(b), "Refresh: %d.%02d Hz",
+					 hz_now / 100, hz_now % 100);
+				gfx_draw_text(card.x + 28, card.y + 210, 2,
+					      0xFFFFFF, b);
+				snprintf(b, sizeof(b),
+					 "Min %d.%02d Hz  Max %d.%02d Hz",
+					 hz_min / 100, hz_min % 100,
+					 hz_max / 100, hz_max % 100);
+				gfx_draw_text(card.x + 28, card.y + 258, 2,
+					      t->text_dim, b);
+			} else {
+				gfx_draw_text(card.x + 28, card.y + 210, 2,
+					      t->danger, "Refresh: -- Hz");
+			}
 		} else {
 			struct nova_rect card = { 24, 242, W - 48, 450 };
 			int up_k = mtk_detect_key(MT65XX_MENU_SELECT_KEY);
@@ -1195,7 +1232,8 @@ void nova_app_diag(int touch_ok)
 				py = -1;
 			}
 
-			if (tab == 2 && get_timer(last_hw) >= 150) {
+			if ((tab == 2 && get_timer(last_hw) >= 150) ||
+			    (tab == 1 && get_timer(last_hz) >= 1000)) {
 				last_hw = get_timer(0);
 				break;
 			}
