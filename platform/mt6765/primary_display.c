@@ -1133,6 +1133,57 @@ fail:
 	return 0;
 }
 
+/* Programmed panel refresh in centi-Hz from the live LCM DSI params:
+ * data_rate = PLL_CLOCK*2 per lane (see DSI_PHY_clk_setting),
+ * pixel_clk = data_rate * lanes / bpp, fps = pixel_clk/(Htot*Vtot).
+ * The IRQ-based primary_display_get_vsync_interval() cannot measure
+ * this in the CosmicLK menu (RDMA0DONE events are not delivered on
+ * the direct-fb path, and its fail path leaves is_connected=false),
+ * so Diagnostics uses this deterministic programmed rate instead. */
+int primary_display_get_programmed_refresh_centi(void)
+{
+	LCM_PARAMS *p;
+	unsigned int lanes, bpp, htot, vtot;
+	unsigned long long data_rate;
+
+	if (!pgc->plcm)
+		return 0;
+	p = disp_lcm_get_params(pgc->plcm);
+	if (!p || p->type != LCM_TYPE_DSI)
+		return 0;
+
+	lanes = p->dsi.LANE_NUM;
+	if (lanes == 0 || lanes > 4)
+		lanes = 4;
+	switch (p->dsi.data_format.format) {
+	case LCM_DSI_FORMAT_RGB565:
+		bpp = 16;
+		break;
+	case LCM_DSI_FORMAT_RGB666:
+		bpp = 18;
+		break;
+	default:
+		bpp = 24;
+		break;
+	}
+	htot = p->dsi.horizontal_sync_active + p->dsi.horizontal_backporch +
+	       p->dsi.horizontal_frontporch +
+	       (p->dsi.horizontal_active_pixel ?
+		p->dsi.horizontal_active_pixel : p->width);
+	vtot = p->dsi.vertical_sync_active + p->dsi.vertical_backporch +
+	       p->dsi.vertical_frontporch +
+	       (p->dsi.vertical_active_line ?
+		p->dsi.vertical_active_line : p->height);
+	if (!htot || !vtot)
+		return 0;
+	data_rate = p->dsi.data_rate ? p->dsi.data_rate :
+		(unsigned long long)p->dsi.PLL_CLOCK * 2;
+	if (!data_rate)
+		return 0;
+	return (int)((data_rate * lanes * 100000000ull) /
+		     ((unsigned long long)bpp * htot * vtot));
+}
+
 /* Bounded vsync wait for the composer; never the infinite priamry_display_wait_for_vsync(). */
 int primary_display_wait_for_vsync_timeout(int timeout_ms)
 {

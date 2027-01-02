@@ -28,7 +28,7 @@
 
 extern char sn_buf[];
 extern int get_bat_volt(int times);
-extern int primary_display_get_vsync_interval(void);
+extern int primary_display_get_programmed_refresh_centi(void);
 extern unsigned get_unlocked_status(void);
 extern kal_bool pmic_chrdet_status(void);
 extern int partition_get_name(int index, char **p_name);
@@ -1044,12 +1044,13 @@ void nova_app_diag(int touch_ok)
 					     "Full-screen RGB, gradient & grid check");
 			gfx_draw_button(&btn_lcd, "START DISPLAY TEST", 3, 0, 1, 0);
 
-			/* Live panel refresh (centi-Hz from the real vsync,
-			 * re-measured 1/s): current + min/max seen in this
-			 * app session, so a panel stuck at a low rate or
-			 * bouncing between rates is visible at a glance. */
+			/* Panel refresh (centi-Hz programmed from the live
+			 * LCM timings/PLL, re-read 1/s): current + min/max
+			 * seen in this app session. The IRQ vsync measure
+			 * returns 0 in the menu (direct-fb path), hence
+			 * the programmed-rate helper. */
 			if (!hz_now || get_timer(last_hz) >= 1000) {
-				int hz = primary_display_get_vsync_interval();
+				int hz = primary_display_get_programmed_refresh_centi();
 
 				last_hz = get_timer(0);
 				if (hz >= 1000 && hz <= 24000) {
