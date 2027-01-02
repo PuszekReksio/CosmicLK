@@ -29,9 +29,17 @@ extern void fastboot_info(const char *reason);
 extern void fastboot_okay(const char *info);
 extern void fastboot_fail(const char *reason);
 extern int get_bat_volt(int times);
-extern int nova_battery_percent(int mv);
 extern unsigned get_unlocked_status(void);
 extern kal_bool pmic_chrdet_status(void);
+
+static int fb_bat_pct(int mv)
+{
+	if (mv <= 3400)
+		return 0;
+	if (mv >= 4300)
+		return 100;
+	return ((mv - 3400) * 100) / 900;
+}
 
 static u32 fb_ram_mb(void)
 {
@@ -64,7 +72,7 @@ static void cmd_oem_novalk_info(const char *arg, void *data, unsigned sz)
 		 (unsigned)ram, get_unlocked_status() ? "UNLOCKED" : "LOCKED");
 	fastboot_info(msg);
 	snprintf(msg, sizeof(msg), "Battery: %d mV (%d%%) Charger: %s",
-		 mv, nova_battery_percent(mv),
+		 mv, fb_bat_pct(mv),
 		 pmic_chrdet_status() == KAL_TRUE ? "ON" : "OFF");
 	fastboot_info(msg);
 #ifdef MTK_TPD_SUPPORT
@@ -88,7 +96,7 @@ static void cmd_oem_novalk_battery(const char *arg, void *data, unsigned sz)
 	(void)sz;
 
 	snprintf(msg, sizeof(msg), "voltage=%dmV percent=%d%% charger=%s",
-		 mv, nova_battery_percent(mv),
+		 mv, fb_bat_pct(mv),
 		 pmic_chrdet_status() == KAL_TRUE ? "connected" : "none");
 	fastboot_info(msg);
 	fastboot_okay("");
